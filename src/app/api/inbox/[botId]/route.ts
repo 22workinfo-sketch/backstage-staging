@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { inboxRequest, readPayload } from "@/lib/inbox/http";
 import { InboxError } from "@/lib/inbox/access";
-import { getThreadsEtag, listThreads } from "@/lib/inbox/threads";
+import { getThreadsEtag, listThreads, matchesEtag } from "@/lib/inbox/threads";
 import { prisma } from "@/lib/prisma";
 
 type Context = { params: { botId: string } };
@@ -10,8 +10,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest, { params }: Context) {
   return inboxRequest(req, async user => {
     const etag = await getThreadsEtag(user, params.botId, req.nextUrl.searchParams);
-    const ifNoneMatch = req.headers.get("if-none-match");
-    if (etag && ifNoneMatch === etag) {
+    if (etag && matchesEtag(req.headers.get("if-none-match"), etag)) {
       return new NextResponse(null, {
         status: 304,
         headers: { ETag: etag, "Cache-Control": "no-store" },

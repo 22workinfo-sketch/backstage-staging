@@ -75,8 +75,13 @@ export function useInboxSnapshot<T>(url: string | null, revision: number) {
       } catch (err) {
         if (!active) return;
         idlePolls += 1;
-        const denied = err instanceof RequestError && [401, 403, 404].includes(err.status);
-        const error = denied ? (err as Error).message : "Connection interrupted. Reconnecting…";
+        const isHttpFailure = err instanceof RequestError && err.status > 0;
+        const denied = isHttpFailure && [401, 403, 404].includes(err.status);
+        const error = denied
+          ? err.message
+          : isHttpFailure
+            ? `${err.message} Retrying…`
+            : "Connection interrupted. Reconnecting…";
         setView(previous => ({ key: url!, data: !denied && previous?.key === url ? previous.data : undefined, error }));
       } finally {
         clearTimeout(timeout);

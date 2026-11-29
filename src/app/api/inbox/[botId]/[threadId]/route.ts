@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { inboxRequest, readPayload } from "@/lib/inbox/http";
-import { getThreadEtag, readThread, queueReply, changeThread } from "@/lib/inbox/threads";
+import { getThreadEtag, matchesEtag, readThread, queueReply, changeThread } from "@/lib/inbox/threads";
 import { InboxError } from "@/lib/inbox/access";
 import { getStorageProvider } from "@/lib/storage";
 
@@ -12,8 +12,7 @@ export async function GET(req: NextRequest, { params }: Context) {
   return inboxRequest(req, async user => {
     const before = req.nextUrl.searchParams.get("before");
     const etag = await getThreadEtag(user, params.botId, params.threadId, before);
-    const ifNoneMatch = req.headers.get("if-none-match");
-    if (etag && ifNoneMatch === etag) {
+    if (etag && matchesEtag(req.headers.get("if-none-match"), etag)) {
       return new NextResponse(null, {
         status: 304,
         headers: { ETag: etag, "Cache-Control": "no-store" },

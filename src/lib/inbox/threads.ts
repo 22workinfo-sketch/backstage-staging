@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { ReactionTypeEmoji } from "grammy/types";
 import type { AdminSession } from "../auth";
@@ -15,6 +16,23 @@ const messageFields = {
   replyToId: true, replyToText: true, replyToSender: true,
   reactions: true,
 } satisfies Prisma.SupportMessageSelect;
+
+export function formatWeakEtag(scope: "list" | "thread", signature: string): string {
+  // HTTP headers require ByteString (ISO-8859-1); hashing keeps Unicode customer names and search queries ASCII-safe.
+  const digest = createHash("sha256").update(signature).digest("base64url").slice(0, 24);
+  return `W/"${scope}:${digest}"`;
+}
+
+export function matchesEtag(ifNoneMatch: string | null, etag: string | null): boolean {
+  if (!ifNoneMatch || !etag) return false;
+  const bare = etag.replace(/^W\//, "");
+  return ifNoneMatch
+    .split(",")
+    .some((candidate) => {
+      const trimmed = candidate.trim();
+      return trimmed === etag || trimmed === bare;
+    });
+}
 
 export async function getThreadsEtag(user: AdminSession, botId: string, query: URLSearchParams): Promise<string | null> {
   await requireInboxBot(user, botId);
@@ -41,7 +59,7 @@ export async function getThreadsEtag(user: AdminSession, botId: string, query: U
       ) AS sig
     `;
     if (!row?.sig) return null;
-    return `W/"list:${filter}:${page}:${search}:${row.sig}"`;
+    return formatWeakEtag("list", `${filter}:${page}:${search}:${row.sig}`);
   } catch {
     return null;
   }
@@ -66,7 +84,7 @@ export async function getThreadEtag(user: AdminSession, botId: string, threadId:
       LIMIT 1
     `;
     if (!row?.sig) return null;
-    return `W/"thread:${before || "latest"}:${row.sig}"`;
+    return formatWeakEtag("thread", `${before || "latest"}:${row.sig}`);
   } catch {
     return null;
   }

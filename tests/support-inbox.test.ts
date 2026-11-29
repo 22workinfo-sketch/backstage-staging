@@ -14,7 +14,7 @@ import { deliverInboxReplies } from "../src/lib/inbox/delivery";
 import { GET as management } from "../src/app/api/bots/route";
 import { GET as inboxList, PUT as setMode } from "../src/app/api/inbox/[botId]/route";
 import { GET as download } from "../src/app/api/inbox/[botId]/[threadId]/files/[id]/route";
-import { POST as postReply } from "../src/app/api/inbox/[botId]/[threadId]/route";
+import { GET as inboxThread, POST as postReply } from "../src/app/api/inbox/[botId]/[threadId]/route";
 
 function update(id: number, text: string, chat = 91) {
   return { update_id: id, message: { message_id: id, date: 1700000000 + id,
@@ -198,4 +198,41 @@ describe("Telegram support inbox", () => {
     expect(older.messages).toHaveLength(3);
     expect(JSON.stringify(recent)).not.toContain("private-fixture");
   }, 60000);
+
+  it("serves HTTP 200 and 304 ETags for Unicode/emoji customer names and Burmese search queries", async () => {
+    const unicodeUpdate = update(77, "မင်္ဂလာပါ receipt check", 777);
+    unicodeUpdate.message.chat.first_name = "U Nyi 🫰🫰🫰 မနက်ဖြန်";
+    unicodeUpdate.message.from.first_name = "U Nyi 🫰🫰🫰 မနက်ဖြန်";
+    await receiveSupportUpdate(botId, unicodeUpdate);
+
+    const cookie = COOKIE_NAME + "=" + await createSessionToken(agent);
+    const listUrl = "http://localhost:3000/api/inbox/" + botId + "?q=" + encodeURIComponent("မနက်ဖြန်");
+    const listRes = await inboxList(new NextRequest(listUrl, { headers: { cookie, host: "localhost:3000" } }), { params: { botId } });
+    expect(listRes.status).toBe(200);
+    const listEtag = listRes.headers.get("etag");
+    expect(listEtag).toMatch(/^W\/"list:[A-Za-z0-9_-]+"$/);
+    const listBody = await listRes.json();
+    expect(listBody.items).toHaveLength(1);
+    const threadId = listBody.items[0].id;
+
+    const list304 = await inboxList(
+      new NextRequest(listUrl, { headers: { cookie, host: "localhost:3000", "if-none-match": listEtag! } }),
+      { params: { botId } }
+    );
+    expect(list304.status).toBe(304);
+
+    const threadUrl = "http://localhost:3000/api/inbox/" + botId + "/" + threadId;
+    const threadRes = await inboxThread(new NextRequest(threadUrl, { headers: { cookie, host: "localhost:3000" } }), { params: { botId, threadId } });
+    expect(threadRes.status).toBe(200);
+    const threadEtag = threadRes.headers.get("etag");
+    expect(threadEtag).toMatch(/^W\/"thread:[A-Za-z0-9_-]+"$/);
+    const threadBody = await threadRes.json();
+    expect(threadBody.name).toBe("U Nyi 🫰🫰🫰 မနက်ဖြန်");
+
+    const thread304 = await inboxThread(
+      new NextRequest(threadUrl, { headers: { cookie, host: "localhost:3000", "if-none-match": threadEtag! } }),
+      { params: { botId, threadId } }
+    );
+    expect(thread304.status).toBe(304);
+  });
 });

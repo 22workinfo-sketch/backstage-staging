@@ -14,6 +14,9 @@ export async function inboxRequest(req: NextRequest, handle: (user: AdminSession
     return result;
   } catch (err) {
     const known = err instanceof InboxError;
+    if (!known) {
+      console.error("[Inbox Request Error]", err);
+    }
     return NextResponse.json({ error: known ? err.message : "The inbox is temporarily unavailable." }, {
       status: known ? err.status : 503, headers: { "Cache-Control": "private, no-store" },
     });

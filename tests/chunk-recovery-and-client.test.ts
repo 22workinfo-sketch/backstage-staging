@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { safeFetchJson } from "../src/lib/api-client";
 import { verifyRequestOrigin } from "../src/lib/rate-limit";
 import { NextRequest } from "next/server";
+import { formatWeakEtag, matchesEtag } from "../src/lib/inbox/threads";
 
 describe("Safe API Client & CSRF Dev Tunnel Verification", () => {
   beforeEach(() => {
@@ -165,6 +166,20 @@ describe("Safe API Client & CSRF Dev Tunnel Verification", () => {
       const check = verifyRequestOrigin(req);
       expect(check.isValid).toBe(false);
       expect(check.error).toContain("Origin verification failed");
+    });
+  });
+
+  describe("Inbox ETag ASCII & header safety", () => {
+    it("produces ByteString-safe weak ETags for Unicode customer names and Burmese search text", () => {
+      const etag = formatWeakEtag("thread", 'latest:id-1:U Nyi 🫰🫰🫰:မနက်ဖြန်:"quoted"\nline');
+      expect(etag).toMatch(/^W\/"thread:[A-Za-z0-9_-]{24}"$/);
+      expect(() => new Response("{}", { headers: { ETag: etag } })).not.toThrow();
+
+      expect(matchesEtag(etag, etag)).toBe(true);
+      expect(matchesEtag(`"other", ${etag}`, etag)).toBe(true);
+      expect(matchesEtag(etag.replace(/^W\//, ""), etag)).toBe(true);
+      expect(matchesEtag('W/"thread:different"', etag)).toBe(false);
+      expect(matchesEtag(null, etag)).toBe(false);
     });
   });
 });
