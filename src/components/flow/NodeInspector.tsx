@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { FlowGraphNode, FlowNodeData, FlowNodeButton, FlowNodeType } from "@/lib/flow/types";
+import {
+  FlowGraphNode,
+  FlowNodeData,
+  FlowNodeButton,
+  FlowNodeButtonLayout,
+  FlowNodeType,
+} from "@/lib/flow/types";
+import { resolveEffectiveButtonLayout } from "@/lib/flow/button-layout";
 import { safeFetchJson } from "@/lib/api-client";
 
 interface NodeInspectorProps {
@@ -184,6 +191,11 @@ export function NodeInspector({
               placeholder="Enter message text sent to user..."
               className="w-full bg-[#0d121c] border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-[#38bdf8] focus:ring-1 focus:ring-[#38bdf8] resize-y"
             />
+            <p className="text-[10px] text-slate-500 mt-1">
+              Supports placeholders: <code className="text-slate-400">{"{Name}"}</code>,{" "}
+              <code className="text-slate-400">{"{FullName}"}</code>,{" "}
+              <code className="text-slate-400">{"{Username}"}</code>
+            </p>
           </div>
         )}
 
@@ -243,19 +255,24 @@ export function NodeInspector({
             <label className="block text-xs font-semibold text-slate-300 mb-1">
               Menu Prompt Message
             </label>
-            <input
-              type="text"
+            <textarea
+              rows={4}
               value={data.text || ""}
               onChange={(e) => updateData({ text: e.target.value })}
               placeholder="e.g. Please choose an option from the menu:"
-              className="w-full bg-[#0d121c] border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-[#38bdf8] focus:ring-1 focus:ring-[#38bdf8]"
+              className="w-full bg-[#0d121c] border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-[#38bdf8] focus:ring-1 focus:ring-[#38bdf8] resize-y"
             />
+            <p className="text-[10px] text-slate-500 mt-1">
+              Supports placeholders: <code className="text-slate-400">{"{Name}"}</code>,{" "}
+              <code className="text-slate-400">{"{FullName}"}</code>,{" "}
+              <code className="text-slate-400">{"{Username}"}</code>
+            </p>
           </div>
         )}
 
-        {/* BUTTON MANAGER (for TEXT, BUTTON_MENU, IMAGE, VIDEO) */}
+        {/* BUTTON MANAGER (for TEXT, BUTTON_MENU) */}
         {(nodeType === "BUTTON_MENU" || nodeType === "TEXT") && (
-          <div className="space-y-2 pt-2">
+          <div className="space-y-2.5 pt-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-amber-300">
                 Menu Buttons ({data.buttons?.length || 0})
@@ -268,6 +285,45 @@ export function NodeInspector({
                 + Add Button
               </button>
             </div>
+
+            {(data.buttons?.length || 0) > 0 && (
+              <div className="bg-[#0d121c] p-2.5 rounded-xl border border-slate-800 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold text-slate-300">
+                    Button Style in Telegram
+                  </label>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
+                      resolveEffectiveButtonLayout(data.buttons, data.buttonLayout) === "INLINE"
+                        ? "bg-sky-500/15 text-[#38bdf8] border-sky-500/30"
+                        : "bg-slate-800 text-slate-300 border-slate-700"
+                    }`}
+                  >
+                    {resolveEffectiveButtonLayout(data.buttons, data.buttonLayout) === "INLINE"
+                      ? "Inline Under Message"
+                      : "Reply Keyboard"}
+                  </span>
+                </div>
+                <select
+                  value={data.buttonLayout || "AUTO"}
+                  onChange={(e) =>
+                    updateData({
+                      buttonLayout: e.target.value as FlowNodeButtonLayout,
+                    })
+                  }
+                  className="w-full bg-[#131926] border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#38bdf8]"
+                >
+                  <option value="AUTO">Auto (Inline for URL links, Keyboard otherwise)</option>
+                  <option value="INLINE">Inline Buttons (Attached under message)</option>
+                  <option value="KEYBOARD">Reply Keyboard (Bottom chat tray)</option>
+                </select>
+                <p className="text-[10px] text-slate-400 leading-relaxed">
+                  {resolveEffectiveButtonLayout(data.buttons, data.buttonLayout) === "INLINE"
+                    ? "Buttons appear directly below the message bubble. URL buttons open links immediately."
+                    : "Buttons appear as a persistent keyboard at the bottom of the chat."}
+                </p>
+              </div>
+            )}
 
             <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
               {data.buttons?.map((btn, idx) => (
@@ -313,6 +369,12 @@ export function NodeInspector({
                       <option value="REQUEST_CONTACT">📱 Request Phone</option>
                     </select>
                   </div>
+
+                  {data.buttonLayout === "INLINE" && btn.actionType === "REQUEST_CONTACT" && (
+                    <p className="text-[10px] text-amber-400">
+                      ⚠️ Telegram inline buttons cannot request a phone number. Use Reply Keyboard style for this button.
+                    </p>
+                  )}
 
                   {btn.actionType === "URL" && (
                     <input

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { prisma } from "../prisma";
 import { Prisma } from "@prisma/client";
 import {
@@ -8,13 +9,23 @@ import {
   FlowGraphNode,
   FlowGraphEdge,
   FlowNodeButton,
+  FlowNodeButtonLayout,
   FlowNodeType,
   AnyFlowStructure,
 } from "./types";
 import { getActivePublishedFlow } from "./flow-service";
 import { isFlowGraphV2 } from "./converter";
+import { resolveEffectiveButtonLayout } from "./button-layout";
 import { checkSingleChannelMembership } from "../channel-service";
 import { recordFlowEvent } from "./analytics-service";
+
+export interface FlowInlineButton {
+  id: string;
+  label: string;
+  actionType: FlowNodeButton["actionType"];
+  url?: string | null;
+  callbackData?: string;
+}
 
 export interface FlowExecutionStep {
   nodeId: string;
@@ -26,6 +37,8 @@ export interface FlowExecutionStep {
   mediaType?: "IMAGE" | "VIDEO" | null;
   caption?: string | null;
   buttons?: FlowNodeButton[];
+  inlineButtons?: FlowInlineButton[];
+  buttonLayout?: FlowNodeButtonLayout;
   urlButtons?: Array<{ text: string; url: string }>;
   requestContact?: boolean;
   contactPrompt?: string;
@@ -86,6 +99,114 @@ export interface FlowEngineOptions {
   updateId?: bigint | number | null;
 }
 
+export interface FlowTextContext {
+  firstName?: string | null;
+  lastName?: string | null;
+  username?: string | null;
+  flowVariables?: Record<string, string> | null;
+}
+
+/**
+ * Generates a compact, deterministic <= 64-byte Telegram callback_data token
+ * for an inline button inside a Flow V2 node.
+ */
+export function encodeFlowButtonCallbackData(nodeId: string, buttonId: string): string {
+  const digest = crypto
+    .createHash("sha256")
+    .update(`${nodeId}\0${buttonId}`)
+    .digest("hex")
+    .slice(0, 20);
+  return `fb:${digest}`;
+}
+
+function buildStepInlineButtons(
+  nodeId: string,
+  buttons: FlowNodeButton[],
+  buttonLayout?: FlowNodeButtonLayout
+): FlowInlineButton[] | undefined {
+  if (resolveEffectiveButtonLayout(buttons, buttonLayout) !== "INLINE") {
+    return undefined;
+  }
+
+  const inline: FlowInlineButton[] = [];
+  for (const btn of buttons) {
+    if (!btn.isEnabled || btn.actionType === "REQUEST_CONTACT") continue;
+    const label = btn.label.trim() || btn.label;
+    if (btn.actionType === "URL" && btn.url?.trim()) {
+      inline.push({
+        id: btn.id,
+        label,
+        actionType: "URL",
+        url: btn.url.trim(),
+      });
+    } else {
+      inline.push({
+        id: btn.id,
+        label,
+        actionType: btn.actionType,
+        callbackData: encodeFlowButtonCallbackData(nodeId, btn.id),
+      });
+    }
+  }
+
+  return inline.length > 0 ? inline : undefined;
+}
+
+function replacePlaceholderToken(
+  input: string,
+  pattern: RegExp,
+  value: string
+): string {
+  if (value) {
+    return input.replace(pattern, value);
+  }
+  return input
+    .replace(new RegExp(`[ \\t]+${pattern.source}(?=[ \\t])`, "g"), "")
+    .replace(new RegExp(`[ \\t]*${pattern.source}`, "g"), "");
+}
+
+/**
+ * Replaces supported user placeholders ({Name}, {FullName}, {Username}) and
+ * collected flow variables ({varName}, $varName) in bot messages.
+ */
+export function interpolateFlowText(
+  text: string | null | undefined,
+  context?: FlowTextContext
+): string | undefined {
+  if (text == null) return undefined;
+  if (!context) return text;
+
+  const first = (context.firstName || "").trim();
+  const last = (context.lastName || "").trim();
+  const username = (context.username || "").trim();
+  const primaryName = first || (username ? `@${username}` : "");
+  const fullName = [first, last].filter(Boolean).join(" ") || primaryName;
+  const displayUsername = username ? `@${username}` : primaryName;
+
+  let out = text;
+  out = replacePlaceholderToken(out, /\{(?:Name|name|firstName|first_name)\}/, primaryName);
+  out = replacePlaceholderToken(out, /\{(?:FullName|fullName|full_name)\}/, fullName);
+  out = replacePlaceholderToken(out, /\{(?:Username|username)\}/, displayUsername);
+
+  const vars = context.flowVariables;
+  if (vars && typeof vars === "object") {
+    for (const [key, val] of Object.entries(vars)) {
+      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) continue;
+      const safeVal = val == null ? "" : String(val);
+      out = out.replace(new RegExp(`\\{${key}\\}`, "g"), safeVal);
+      out = out.replace(new RegExp(`\\$${key}(?![a-zA-Z0-9_])`, "g"), safeVal);
+    }
+  }
+
+  return out;
+}
+
+function findRootTargetNodeId(graph: FlowGraph): string | undefined {
+  const startNode = graph.nodes.find((n) => n.data?.nodeType === "START");
+  if (!startNode) return undefined;
+  return graph.edges.find((e) => e.source === startNode.id)?.target;
+}
+
 /**
  * Handles /start command in the context of Bot Flow.
  * Automatically delegates to Flow V2 graph engine or legacy Flow V1.
@@ -140,6 +261,122 @@ export async function handleFlowText(
 }
 
 /**
+ * Handles inline callback button taps in Flow V2.
+ */
+export async function handleFlowCallback(
+  botId: string,
+  telegramId: number | bigint,
+  callbackData: string,
+  options?: FlowEngineOptions & {
+    telegramUser?: {
+      firstName?: string | null;
+      lastName?: string | null;
+      username?: string | null;
+      languageCode?: string | null;
+    };
+  }
+): Promise<FlowTextResult> {
+  const publishedFlow = await getActivePublishedFlow(botId);
+  if (!publishedFlow) {
+    return { hasFlow: false, handled: false };
+  }
+
+  const structure = publishedFlow.structure as unknown as AnyFlowStructure;
+  if (!isFlowGraphV2(structure)) {
+    return { hasFlow: false, handled: false };
+  }
+
+  const tgIdBigInt = BigInt(telegramId);
+
+  let matchedNode: FlowGraphNode | null = null;
+  let matchedButton: FlowNodeButton | null = null;
+
+  for (const node of structure.nodes) {
+    const enabledButtons = (node.data?.buttons || []).filter((b) => b.isEnabled);
+    for (const btn of enabledButtons) {
+      if (encodeFlowButtonCallbackData(node.id, btn.id) === callbackData) {
+        matchedNode = node;
+        matchedButton = btn;
+        break;
+      }
+    }
+    if (matchedButton) break;
+  }
+
+  let user = await prisma.telegramUser.findUnique({
+    where: { botId_telegramId: { botId, telegramId: tgIdBigInt } },
+  });
+
+  const profileInput = {
+    telegramId,
+    firstName: options?.telegramUser?.firstName ?? user?.firstName ?? null,
+    lastName: options?.telegramUser?.lastName ?? user?.lastName ?? null,
+    username: options?.telegramUser?.username ?? user?.username ?? null,
+    languageCode: options?.telegramUser?.languageCode ?? user?.languageCode ?? null,
+  };
+
+  if (!matchedNode || !matchedButton) {
+    const startRes = await handleFlowStartV2(
+      botId,
+      profileInput,
+      publishedFlow,
+      structure,
+      options
+    );
+    return {
+      hasFlow: true,
+      handled: true,
+      actionType: "RECOVERED_TO_ROOT",
+      replyText: startRes.welcomeMessage,
+      buttons: startRes.buttons,
+      steps: startRes.steps,
+      currentNodeId: startRes.currentNodeId,
+    };
+  }
+
+  if (!user) {
+    user = await prisma.telegramUser.create({
+      data: {
+        botId,
+        telegramId: tgIdBigInt,
+        firstName: profileInput.firstName,
+        lastName: profileInput.lastName,
+        username: profileInput.username,
+        languageCode: profileInput.languageCode,
+        currentNodeId: matchedNode.id,
+        navigationStack: [],
+        flowVersion: publishedFlow.version,
+        flowVariables: {},
+        lastSeenAt: new Date(),
+      },
+    });
+  }
+
+  const flowVars = (user.flowVariables || {}) as Record<string, string>;
+  const stack = (Array.isArray(user.navigationStack) ? user.navigationStack : []) as string[];
+  const textContext: FlowTextContext = {
+    firstName: profileInput.firstName,
+    lastName: profileInput.lastName,
+    username: profileInput.username,
+    flowVariables: flowVars,
+  };
+
+  return executeMatchedNodeButton({
+    botId,
+    tgIdBigInt,
+    user,
+    publishedFlow,
+    graph: structure,
+    sourceNode: matchedNode,
+    matchedButton,
+    stack,
+    textContext,
+    profileInput,
+    options,
+  });
+}
+
+/**
  * Handles contact sharing event in Flow V2.
  */
 export async function handleFlowContact(
@@ -185,6 +422,12 @@ export async function handleFlowContact(
         flowVersion: publishedFlow.version,
         getChatMemberFn: options?.getChatMemberFn,
         updateId: options?.updateId,
+        textContext: {
+          firstName: user.firstName,
+          lastName: user.lastName,
+          username: user.username,
+          flowVariables: (user.flowVariables || {}) as Record<string, string>,
+        },
       });
 
       await prisma.telegramUser.update({
@@ -239,6 +482,24 @@ async function handleFlowStartV2(
     updateId: options?.updateId,
   });
 
+  // Preserve stored profile metadata if caller didn't pass fresh Telegram profile fields
+  const existingUser =
+    telegramUser.firstName === undefined &&
+    telegramUser.lastName === undefined &&
+    telegramUser.username === undefined
+      ? await prisma.telegramUser.findUnique({
+          where: { botId_telegramId: { botId, telegramId: tgIdBigInt } },
+          select: { firstName: true, lastName: true, username: true, flowVariables: true },
+        })
+      : null;
+
+  const textContext: FlowTextContext = {
+    firstName: telegramUser.firstName ?? existingUser?.firstName ?? null,
+    lastName: telegramUser.lastName ?? existingUser?.lastName ?? null,
+    username: telegramUser.username ?? existingUser?.username ?? null,
+    flowVariables: (existingUser?.flowVariables as Record<string, string> | null) || null,
+  };
+
   // Find first node connected to START
   const initialEdge = graph.edges.find((e) => e.source === startNode.id);
   const initialNodeId = initialEdge ? initialEdge.target : startNode.id;
@@ -251,7 +512,32 @@ async function handleFlowStartV2(
     flowVersion: publishedFlow.version,
     getChatMemberFn: options?.getChatMemberFn,
     updateId: options?.updateId,
+    textContext,
+    rootNodeId: initialNodeId,
   });
+
+  const profileUpdateData: Record<string, any> = {
+    currentNodeId: traversal.finalNodeId,
+    navigationStack: [],
+    flowVersion: publishedFlow.version,
+    flowStepContext: traversal.waitingForInput
+      ? { waitingForInput: true, ...traversal.waitingForInput }
+      : null,
+    lastSeenAt: new Date(),
+  };
+
+  if (telegramUser.firstName !== undefined) {
+    profileUpdateData.firstName = telegramUser.firstName || null;
+  }
+  if (telegramUser.lastName !== undefined) {
+    profileUpdateData.lastName = telegramUser.lastName || null;
+  }
+  if (telegramUser.username !== undefined) {
+    profileUpdateData.username = telegramUser.username || null;
+  }
+  if (telegramUser.languageCode !== undefined) {
+    profileUpdateData.languageCode = telegramUser.languageCode || null;
+  }
 
   // Upsert user state in database
   await prisma.telegramUser.upsert({
@@ -277,19 +563,7 @@ async function handleFlowStartV2(
         : null,
       lastSeenAt: new Date(),
     },
-    update: {
-      firstName: telegramUser.firstName || null,
-      lastName: telegramUser.lastName || null,
-      username: telegramUser.username || null,
-      languageCode: telegramUser.languageCode || null,
-      currentNodeId: traversal.finalNodeId,
-      navigationStack: [],
-      flowVersion: publishedFlow.version,
-      flowStepContext: traversal.waitingForInput
-        ? { waitingForInput: true, ...traversal.waitingForInput }
-        : null,
-      lastSeenAt: new Date(),
-    },
+    update: profileUpdateData,
   });
 
   // Extract primary welcome/prompt message and buttons from steps for backwards compatibility
@@ -441,6 +715,12 @@ async function handleFlowTextV2(
     }
 
     // Traverse from next node
+    const nextTextContext: FlowTextContext = {
+      firstName: user.firstName,
+      lastName: user.lastName,
+      username: user.username,
+      flowVariables: updatedVars,
+    };
     const traversal = await traverseGraphNodes({
       botId,
       graph,
@@ -449,6 +729,7 @@ async function handleFlowTextV2(
       flowVersion: publishedFlow.version,
       getChatMemberFn: options?.getChatMemberFn,
       updateId: options?.updateId,
+      textContext: nextTextContext,
     });
 
     await prisma.telegramUser.update({
@@ -473,6 +754,20 @@ async function handleFlowTextV2(
     };
   }
 
+  const profileInput = {
+    telegramId,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    username: user.username,
+    languageCode: user.languageCode,
+  };
+  const textContext: FlowTextContext = {
+    firstName: user.firstName,
+    lastName: user.lastName,
+    username: user.username,
+    flowVariables: flowVars,
+  };
+
   // 2. Normal Button Navigation in V2
   let currentNodeId = user.currentNodeId;
   let currentNode = currentNodeId ? graph.nodes.find((n) => n.id === currentNodeId) : null;
@@ -481,7 +776,7 @@ async function handleFlowTextV2(
   if (!currentNode) {
     const startRes = await handleFlowStartV2(
       botId,
-      { telegramId },
+      profileInput,
       publishedFlow,
       graph,
       options
@@ -500,73 +795,22 @@ async function handleFlowTextV2(
 
   // Handle Global Navigation: Main Menu
   if (trimmed === "🏠 Main Menu") {
-    const startRes = await handleFlowStartV2(
-      botId,
-      { telegramId },
-      publishedFlow,
-      graph,
-      options
-    );
-    return {
-      hasFlow: true,
-      handled: true,
-      actionType: "NAVIGATE_MAIN",
-      replyText: startRes.welcomeMessage,
-      buttons: startRes.buttons,
-      steps: startRes.steps,
-      currentNodeId: startRes.currentNodeId,
-    };
+    return navigateToMainMenuV2(botId, profileInput, publishedFlow, graph, options);
   }
 
   // Handle Global Navigation: Back
   if (trimmed === "◀ Back") {
-    const prevNodeId = stack.pop();
-    if (!prevNodeId) {
-      const startRes = await handleFlowStartV2(
-        botId,
-        { telegramId },
-        publishedFlow,
-        graph,
-        options
-      );
-      return {
-        hasFlow: true,
-        handled: true,
-        actionType: "NAVIGATE_MAIN",
-        replyText: startRes.welcomeMessage,
-        buttons: startRes.buttons,
-        steps: startRes.steps,
-        currentNodeId: startRes.currentNodeId,
-      };
-    }
-
-    const traversal = await traverseGraphNodes({
+    return navigateBackV2(
       botId,
+      tgIdBigInt,
+      user,
+      stack,
+      profileInput,
+      textContext,
+      publishedFlow,
       graph,
-      startNodeId: prevNodeId,
-      telegramId: tgIdBigInt,
-      flowVersion: publishedFlow.version,
-      getChatMemberFn: options?.getChatMemberFn,
-      updateId: options?.updateId,
-    });
-
-    await prisma.telegramUser.update({
-      where: { id: user.id },
-      data: {
-        currentNodeId: traversal.finalNodeId,
-        navigationStack: stack,
-        lastSeenAt: new Date(),
-      },
-    });
-
-    return {
-      hasFlow: true,
-      handled: true,
-      actionType: "NAVIGATE_BACK",
-      replyText: traversal.steps[traversal.steps.length - 1]?.text,
-      steps: traversal.steps,
-      currentNodeId: traversal.finalNodeId,
-    };
+      options
+    );
   }
 
   // Match button on current node
@@ -582,12 +826,147 @@ async function handleFlowTextV2(
     };
   }
 
+  return executeMatchedNodeButton({
+    botId,
+    tgIdBigInt,
+    user,
+    publishedFlow,
+    graph,
+    sourceNode: currentNode,
+    matchedButton,
+    stack,
+    textContext,
+    profileInput,
+    options,
+  });
+}
+
+async function navigateToMainMenuV2(
+  botId: string,
+  profileInput: {
+    telegramId: number | bigint;
+    firstName?: string | null;
+    lastName?: string | null;
+    username?: string | null;
+    languageCode?: string | null;
+  },
+  publishedFlow: any,
+  graph: FlowGraph,
+  options?: FlowEngineOptions
+): Promise<FlowTextResult> {
+  const startRes = await handleFlowStartV2(
+    botId,
+    profileInput,
+    publishedFlow,
+    graph,
+    options
+  );
+  return {
+    hasFlow: true,
+    handled: true,
+    actionType: "NAVIGATE_MAIN",
+    replyText: startRes.welcomeMessage,
+    buttons: startRes.buttons,
+    steps: startRes.steps,
+    currentNodeId: startRes.currentNodeId,
+  };
+}
+
+async function navigateBackV2(
+  botId: string,
+  tgIdBigInt: bigint,
+  user: any,
+  stack: string[],
+  profileInput: {
+    telegramId: number | bigint;
+    firstName?: string | null;
+    lastName?: string | null;
+    username?: string | null;
+    languageCode?: string | null;
+  },
+  textContext: FlowTextContext,
+  publishedFlow: any,
+  graph: FlowGraph,
+  options?: FlowEngineOptions
+): Promise<FlowTextResult> {
+  const nextStack = [...stack];
+  const prevNodeId = nextStack.pop();
+  if (!prevNodeId) {
+    return navigateToMainMenuV2(botId, profileInput, publishedFlow, graph, options);
+  }
+
+  const traversal = await traverseGraphNodes({
+    botId,
+    graph,
+    startNodeId: prevNodeId,
+    telegramId: tgIdBigInt,
+    flowVersion: publishedFlow.version,
+    getChatMemberFn: options?.getChatMemberFn,
+    updateId: options?.updateId,
+    textContext,
+  });
+
+  await prisma.telegramUser.update({
+    where: { id: user.id },
+    data: {
+      currentNodeId: traversal.finalNodeId,
+      navigationStack: nextStack,
+      flowStepContext: traversal.waitingForInput
+        ? { waitingForInput: true, ...traversal.waitingForInput }
+        : Prisma.DbNull,
+      lastSeenAt: new Date(),
+    },
+  });
+
+  return {
+    hasFlow: true,
+    handled: true,
+    actionType: "NAVIGATE_BACK",
+    replyText: traversal.steps[traversal.steps.length - 1]?.text,
+    steps: traversal.steps,
+    currentNodeId: traversal.finalNodeId,
+  };
+}
+
+async function executeMatchedNodeButton(params: {
+  botId: string;
+  tgIdBigInt: bigint;
+  user: any;
+  publishedFlow: any;
+  graph: FlowGraph;
+  sourceNode: FlowGraphNode;
+  matchedButton: FlowNodeButton;
+  stack: string[];
+  textContext: FlowTextContext;
+  profileInput: {
+    telegramId: number | bigint;
+    firstName?: string | null;
+    lastName?: string | null;
+    username?: string | null;
+    languageCode?: string | null;
+  };
+  options?: FlowEngineOptions;
+}): Promise<FlowTextResult> {
+  const {
+    botId,
+    tgIdBigInt,
+    user,
+    publishedFlow,
+    graph,
+    sourceNode,
+    matchedButton,
+    stack,
+    textContext,
+    profileInput,
+    options,
+  } = params;
+
   // Button matched! Record analytics
   await recordFlowEvent({
     botId,
     flowVersion: publishedFlow.version,
     telegramId: tgIdBigInt,
-    nodeId: currentNode.id,
+    nodeId: sourceNode.id,
     eventType: "BUTTON_CLICK",
     actionLabel: matchedButton.label,
     updateId: options?.updateId,
@@ -599,7 +978,9 @@ async function handleFlowTextV2(
       hasFlow: true,
       handled: true,
       actionType: "URL",
-      replyText: matchedButton.replyText || "Please visit the official link below:",
+      replyText:
+        interpolateFlowText(matchedButton.replyText, textContext) ||
+        "Please visit the official link below:",
       url: matchedButton.url || "",
       urlLabel: matchedButton.label,
       button: {
@@ -621,17 +1002,37 @@ async function handleFlowTextV2(
       handled: true,
       actionType: "REQUEST_CONTACT",
       replyText:
-        matchedButton.replyText ||
+        interpolateFlowText(matchedButton.replyText, textContext) ||
         "Please tap 'Share Phone Number' below to securely share your contact with support.",
       contactLabel: matchedButton.label,
     };
   }
 
+  // Action: MAIN_MENU
+  if (matchedButton.actionType === "MAIN_MENU") {
+    return navigateToMainMenuV2(botId, profileInput, publishedFlow, graph, options);
+  }
+
+  // Action: BACK
+  if (matchedButton.actionType === "BACK") {
+    return navigateBackV2(
+      botId,
+      tgIdBigInt,
+      user,
+      stack,
+      profileInput,
+      textContext,
+      publishedFlow,
+      graph,
+      options
+    );
+  }
+
   // Action: TRANSITION
   // Find outgoing edge matching button ID or fallback to general node edge
   const edge =
-    graph.edges.find((e) => e.source === currentNode!.id && e.sourceHandle === matchedButton.id) ||
-    graph.edges.find((e) => e.source === currentNode!.id);
+    graph.edges.find((e) => e.source === sourceNode.id && e.sourceHandle === matchedButton.id) ||
+    graph.edges.find((e) => e.source === sourceNode.id);
 
   if (!edge) {
     // No target edge configured: send reply text if available
@@ -639,14 +1040,15 @@ async function handleFlowTextV2(
       hasFlow: true,
       handled: true,
       actionType: "SEND_TEXT",
-      replyText: matchedButton.replyText || "Action completed.",
+      replyText:
+        interpolateFlowText(matchedButton.replyText, textContext) || "Action completed.",
       autoDeleteReply: matchedButton.autoDeleteReply,
       deleteAfterSeconds: matchedButton.deleteAfterSeconds,
     };
   }
 
   // Push to navigation stack
-  const newStack = [...stack, currentNode.id];
+  const newStack = [...stack, sourceNode.id];
 
   const traversal = await traverseGraphNodes({
     botId,
@@ -656,6 +1058,7 @@ async function handleFlowTextV2(
     flowVersion: publishedFlow.version,
     getChatMemberFn: options?.getChatMemberFn,
     updateId: options?.updateId,
+    textContext,
   });
 
   await prisma.telegramUser.update({
@@ -713,13 +1116,25 @@ async function traverseGraphNodes(params: {
   flowVersion: number;
   getChatMemberFn?: (chatId: string | number, userId: number) => Promise<any>;
   updateId?: bigint | number | null;
+  textContext?: FlowTextContext;
+  rootNodeId?: string;
 }): Promise<{
   steps: FlowExecutionStep[];
   finalNodeId: string;
   isEnd: boolean;
   waitingForInput?: any;
 }> {
-  const { botId, graph, startNodeId, telegramId, flowVersion, getChatMemberFn, updateId } = params;
+  const {
+    botId,
+    graph,
+    startNodeId,
+    telegramId,
+    flowVersion,
+    getChatMemberFn,
+    updateId,
+    textContext,
+  } = params;
+  const effectiveRootId = params.rootNodeId ?? findRootTargetNodeId(graph);
   const steps: FlowExecutionStep[] = [];
   let currId = startNodeId;
   let loopCount = 0;
@@ -732,6 +1147,10 @@ async function traverseGraphNodes(params: {
 
     const data = node.data || ({} as any);
     const type: FlowNodeType = data.nodeType;
+    const isRootNode =
+      node.id === "menu-root" ||
+      node.id === "node-main-menu" ||
+      (effectiveRootId ? node.id === effectiveRootId : false);
 
     // Track node visit in analytics
     await recordFlowEvent({
@@ -762,13 +1181,16 @@ async function traverseGraphNodes(params: {
           mediaUrl: data.mediaUrl,
           mediaStorageKey: data.mediaStorageKey,
           mediaType: "IMAGE",
-          caption: data.caption,
+          caption: interpolateFlowText(data.caption, textContext),
           autoDeleteReply: data.autoDeleteReply,
           deleteAfterSeconds: data.deleteAfterSeconds,
+          isRoot: isRootNode,
         };
 
         if (enabledButtons.length > 0) {
           step.buttons = enabledButtons;
+          step.buttonLayout = data.buttonLayout;
+          step.inlineButtons = buildStepInlineButtons(node.id, enabledButtons, data.buttonLayout);
           steps.push(step);
           return { steps, finalNodeId: node.id, isEnd: false };
         }
@@ -791,13 +1213,16 @@ async function traverseGraphNodes(params: {
           mediaUrl: data.mediaUrl,
           mediaStorageKey: data.mediaStorageKey,
           mediaType: "VIDEO",
-          caption: data.caption,
+          caption: interpolateFlowText(data.caption, textContext),
           autoDeleteReply: data.autoDeleteReply,
           deleteAfterSeconds: data.deleteAfterSeconds,
+          isRoot: isRootNode,
         };
 
         if (enabledButtons.length > 0) {
           step.buttons = enabledButtons;
+          step.buttonLayout = data.buttonLayout;
+          step.inlineButtons = buildStepInlineButtons(node.id, enabledButtons, data.buttonLayout);
           steps.push(step);
           return { steps, finalNodeId: node.id, isEnd: false };
         }
@@ -817,13 +1242,16 @@ async function traverseGraphNodes(params: {
           nodeId: node.id,
           nodeType: "TEXT",
           title: data.title,
-          text: data.text,
+          text: interpolateFlowText(data.text, textContext),
           autoDeleteReply: data.autoDeleteReply,
           deleteAfterSeconds: data.deleteAfterSeconds,
+          isRoot: isRootNode,
         };
 
         if (enabledButtons.length > 0) {
           step.buttons = enabledButtons;
+          step.buttonLayout = data.buttonLayout;
+          step.inlineButtons = buildStepInlineButtons(node.id, enabledButtons, data.buttonLayout);
           steps.push(step);
           return { steps, finalNodeId: node.id, isEnd: false };
         }
@@ -843,9 +1271,12 @@ async function traverseGraphNodes(params: {
           nodeId: node.id,
           nodeType: "BUTTON_MENU",
           title: data.title,
-          text: data.text || "Please choose an option:",
+          text:
+            interpolateFlowText(data.text, textContext) || "Please choose an option:",
           buttons: enabledButtons,
-          isRoot: node.id === "menu-root" || node.id === "node-main-menu",
+          buttonLayout: data.buttonLayout,
+          inlineButtons: buildStepInlineButtons(node.id, enabledButtons, data.buttonLayout),
+          isRoot: isRootNode,
         });
         return { steps, finalNodeId: node.id, isEnd: false };
       }
@@ -856,7 +1287,7 @@ async function traverseGraphNodes(params: {
           nodeType: "REQUEST_PHONE",
           title: data.title,
           text:
-            data.promptText ||
+            interpolateFlowText(data.promptText, textContext) ||
             "Please tap 'Share Phone Number' below to securely share your contact with support:",
           requestContact: true,
           buttons: [
@@ -885,7 +1316,9 @@ async function traverseGraphNodes(params: {
           nodeId: node.id,
           nodeType: "USER_INPUT",
           title: data.title,
-          text: data.inputPrompt || "Please reply with your text response (or send /cancel to exit):",
+          text:
+            interpolateFlowText(data.inputPrompt, textContext) ||
+            "Please reply with your text response (or send /cancel to exit):",
           waitingForInput: {
             variableName: varName,
             isRequired: data.isRequired !== false,
@@ -1020,7 +1453,9 @@ async function traverseGraphNodes(params: {
           nodeId: node.id,
           nodeType: "END",
           title: data.title,
-          text: data.endMessage || "Thank you! The flow is now complete.",
+          text:
+            interpolateFlowText(data.endMessage, textContext) ||
+            "Thank you! The flow is now complete.",
           isEnd: true,
           buttons: [
             {

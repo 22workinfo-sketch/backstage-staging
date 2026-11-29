@@ -58,6 +58,8 @@ export interface FlowNodeButton {
   order: number;
 }
 
+export type FlowNodeButtonLayout = "AUTO" | "INLINE" | "KEYBOARD";
+
 export interface FlowNodeData {
   nodeType: FlowNodeType;
   title?: string;
@@ -69,6 +71,7 @@ export interface FlowNodeData {
   caption?: string | null;
   // Buttons (for TEXT or BUTTON_MENU)
   buttons?: FlowNodeButton[];
+  buttonLayout?: FlowNodeButtonLayout;
   // Request Phone
   promptText?: string | null;
   buttonLabel?: string | null;

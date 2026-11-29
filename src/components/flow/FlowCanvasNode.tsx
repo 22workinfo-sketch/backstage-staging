@@ -3,6 +3,7 @@
 import React, { memo } from "react";
 import { Handle, Position, NodeProps } from "reactflow";
 import { FlowNodeData, FlowNodeType } from "@/lib/flow/types";
+import { resolveEffectiveButtonLayout } from "@/lib/flow/button-layout";
 
 const NODE_STYLES: Record<
   FlowNodeType,
@@ -176,17 +177,33 @@ export const FlowCanvasNode = memo(({ data, selected }: NodeProps<FlowNodeData>)
         {/* Buttons List Preview */}
         {hasButtons && (
           <div className="space-y-1 pt-1">
-            <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-              Buttons:
-            </span>
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                Buttons:
+              </span>
+              <span
+                className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border ${
+                  resolveEffectiveButtonLayout(data.buttons, data.buttonLayout) === "INLINE"
+                    ? "bg-sky-500/15 text-[#38bdf8] border-sky-500/30"
+                    : "bg-slate-800/80 text-slate-400 border-slate-700"
+                }`}
+              >
+                {resolveEffectiveButtonLayout(data.buttons, data.buttonLayout) === "INLINE"
+                  ? "Inline"
+                  : "Keyboard"}
+              </span>
+            </div>
             <div className="space-y-1.5">
               {data.buttons?.map((btn) => (
                 <div
                   key={btn.id}
                   className="relative flex items-center justify-between bg-black/40 hover:bg-black/70 px-2.5 py-1.5 rounded-lg border border-white/10 text-[11px] text-slate-100 transition-colors shadow-xs"
                 >
-                  <span className="truncate pr-4 font-medium">
-                    {btn.label || "Untitled Button"}
+                  <span className="truncate pr-4 font-medium flex items-center gap-1">
+                    <span className="truncate">{btn.label || "Untitled Button"}</span>
+                    {btn.actionType === "URL" && (
+                      <span className="text-[10px] text-[#38bdf8] flex-shrink-0">↗</span>
+                    )}
                   </span>
                   {/* Distinct source handle for each button */}
                   <Handle

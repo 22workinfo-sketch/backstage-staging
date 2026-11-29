@@ -118,7 +118,7 @@ export function validateFlowGraph(graph: FlowGraph): FlowValidationResult {
           errors.push(`Text message node '${nodeLabel}' has no message text.`);
         }
         if (Array.isArray(data.buttons)) {
-          validateNodeButtons(nodeLabel, data.buttons, errors);
+          validateNodeButtons(nodeLabel, data.buttons, errors, data.buttonLayout);
         }
         break;
       }
@@ -127,12 +127,18 @@ export function validateFlowGraph(graph: FlowGraph): FlowValidationResult {
         if (!data.mediaUrl && !data.mediaStorageKey) {
           errors.push(`Image node '${nodeLabel}' has no photo uploaded or configured.`);
         }
+        if (Array.isArray(data.buttons) && data.buttons.length > 0) {
+          validateNodeButtons(nodeLabel, data.buttons, errors, data.buttonLayout);
+        }
         break;
       }
 
       case "VIDEO": {
         if (!data.mediaUrl && !data.mediaStorageKey) {
           errors.push(`Video node '${nodeLabel}' has no video uploaded or configured.`);
+        }
+        if (Array.isArray(data.buttons) && data.buttons.length > 0) {
+          validateNodeButtons(nodeLabel, data.buttons, errors, data.buttonLayout);
         }
         break;
       }
@@ -141,7 +147,7 @@ export function validateFlowGraph(graph: FlowGraph): FlowValidationResult {
         if (!Array.isArray(data.buttons) || data.buttons.filter((b: any) => b.isEnabled).length === 0) {
           errors.push(`Menu node '${nodeLabel}' must have at least one enabled button.`);
         } else {
-          validateNodeButtons(nodeLabel, data.buttons, errors);
+          validateNodeButtons(nodeLabel, data.buttons, errors, data.buttonLayout);
         }
         break;
       }
@@ -280,7 +286,12 @@ export function validateFlowGraph(graph: FlowGraph): FlowValidationResult {
 /**
  * Validates button list inside a menu or text node.
  */
-function validateNodeButtons(nodeLabel: string, buttons: any[], errors: string[]): void {
+function validateNodeButtons(
+  nodeLabel: string,
+  buttons: any[],
+  errors: string[],
+  buttonLayout?: string
+): void {
   const seenLabels = new Set<string>();
 
   for (let i = 0; i < buttons.length; i++) {
@@ -303,6 +314,21 @@ function validateNodeButtons(nodeLabel: string, buttons: any[], errors: string[]
         errors.push(`In '${nodeLabel}': Duplicate button label '${trimmed}'. Each button must have a unique label.`);
       }
       seenLabels.add(lower);
+
+      if (btn.actionType === "URL") {
+        const url = typeof btn.url === "string" ? btn.url.trim() : "";
+        if (!url) {
+          errors.push(`${prefix} ('${trimmed}'): URL is required for Open URL buttons.`);
+        } else if (!url.startsWith("http://") && !url.startsWith("https://")) {
+          errors.push(`${prefix} ('${trimmed}'): URL must start with http:// or https://.`);
+        }
+      }
+
+      if (buttonLayout === "INLINE" && btn.actionType === "REQUEST_CONTACT") {
+        errors.push(
+          `${prefix} ('${trimmed}'): Inline button mode does not support 'Request Phone' buttons. Switch Button Style to Reply Keyboard or change the button action.`
+        );
+      }
     }
   }
 }

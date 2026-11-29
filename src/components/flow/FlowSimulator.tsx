@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { FlowGraph, FlowNodeType } from "@/lib/flow/types";
+import { resolveEffectiveButtonLayout } from "@/lib/flow/button-layout";
 
 interface FlowSimulatorProps {
   graph: FlowGraph;
@@ -17,7 +18,15 @@ interface SimMessage {
   mediaType?: "IMAGE" | "VIDEO";
   caption?: string;
   buttons?: Array<{ id: string; label: string; actionType: string; url?: string | null }>;
+  buttonStyle?: "INLINE" | "KEYBOARD";
   isInputPrompt?: boolean;
+}
+
+function previewPlaceholders(text: string): string {
+  return text
+    .replace(/\{(?:Name|name|firstName|first_name)\}/g, "Alex")
+    .replace(/\{(?:FullName|fullName|full_name)\}/g, "Alex Smith")
+    .replace(/\{(?:Username|username)\}/g, "@alex");
 }
 
 export function FlowSimulator({ graph, botName, onClose }: FlowSimulatorProps) {
@@ -106,12 +115,16 @@ export function FlowSimulator({ graph, botName, onClose }: FlowSimulatorProps) {
     }
 
     if (type === "TEXT") {
-      const hasButtons = data.buttons && data.buttons.length > 0;
+      const enabledBtns = (data.buttons || []).filter((b) => b.isEnabled);
+      const hasButtons = enabledBtns.length > 0;
       newMsgs.push({
         id: `msg-${Date.now()}-txt`,
         sender: "bot",
-        text: data.text || "...",
-        buttons: hasButtons ? data.buttons : undefined,
+        text: previewPlaceholders(data.text || "..."),
+        buttons: hasButtons ? enabledBtns : undefined,
+        buttonStyle: hasButtons
+          ? resolveEffectiveButtonLayout(enabledBtns, data.buttonLayout)
+          : undefined,
       });
 
       if (!hasButtons) {
@@ -125,11 +138,13 @@ export function FlowSimulator({ graph, botName, onClose }: FlowSimulatorProps) {
     }
 
     if (type === "BUTTON_MENU") {
+      const enabledBtns = (data.buttons || []).filter((b) => b.isEnabled);
       newMsgs.push({
         id: `msg-${Date.now()}-menu`,
         sender: "bot",
-        text: data.text || "Please choose an option:",
-        buttons: (data.buttons || []).filter((b) => b.isEnabled),
+        text: previewPlaceholders(data.text || "Please choose an option:"),
+        buttons: enabledBtns,
+        buttonStyle: resolveEffectiveButtonLayout(enabledBtns, data.buttonLayout),
       });
     }
 
@@ -211,7 +226,7 @@ export function FlowSimulator({ graph, botName, onClose }: FlowSimulatorProps) {
       return;
     }
 
-    if (button.actionType === "RESTART") {
+    if (button.actionType === "RESTART" || button.actionType === "MAIN_MENU") {
       restartSimulation();
       return;
     }
@@ -385,16 +400,34 @@ export function FlowSimulator({ graph, botName, onClose }: FlowSimulatorProps) {
 
                   {/* Buttons inside bot message */}
                   {m.buttons && m.buttons.length > 0 && (
-                    <div className="mt-2.5 pt-2 border-t border-slate-800 flex flex-wrap gap-1.5">
-                      {m.buttons.map((btn) => (
-                        <button
-                          key={btn.id}
-                          onClick={() => handleButtonClick(btn)}
-                          className="bg-[#0d121c] hover:bg-[#0c2538] text-slate-200 hover:text-[#38bdf8] text-xs px-3 py-1.5 rounded-lg border border-slate-800 hover:border-sky-500/30 transition-colors cursor-pointer"
-                        >
-                          {btn.label}
-                        </button>
-                      ))}
+                    <div className="mt-2.5 pt-2 border-t border-slate-800 space-y-1.5">
+                      <span className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold block">
+                        {m.buttonStyle === "INLINE" ? "Inline Buttons" : "Reply Keyboard"}
+                      </span>
+                      <div
+                        className={
+                          m.buttonStyle === "INLINE"
+                            ? "flex flex-col gap-1.5"
+                            : "flex flex-wrap gap-1.5"
+                        }
+                      >
+                        {m.buttons.map((btn) => (
+                          <button
+                            key={btn.id}
+                            onClick={() => handleButtonClick(btn)}
+                            className={`bg-[#0d121c] hover:bg-[#0c2538] text-slate-200 hover:text-[#38bdf8] text-xs px-3 py-1.5 rounded-lg border border-slate-800 hover:border-sky-500/30 transition-colors cursor-pointer ${
+                              m.buttonStyle === "INLINE"
+                                ? "w-full flex items-center justify-between"
+                                : ""
+                            }`}
+                          >
+                            <span>{btn.label}</span>
+                            {btn.actionType === "URL" && (
+                              <span className="text-[10px] text-[#38bdf8]">↗</span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>

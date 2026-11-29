@@ -25,8 +25,11 @@ import {
 import {
   handleFlowStart,
   handleFlowText,
+  handleFlowCallback,
   handleFlowContact,
+  encodeFlowButtonCallbackData,
 } from "../src/lib/flow/flow-engine";
+import { createTelegramBot } from "../src/lib/bot-handlers";
 import {
   createFlowTemplate,
   listFlowTemplates,
@@ -745,6 +748,272 @@ describe("Bot Flow Builder V2: Visual Canvas, Engine, Nodes & Safety Suite", () 
           expect(ev.actionLabel).not.toContain("secret");
         }
       }
+    });
+  });
+
+  // =========================================================================
+  // 7. INLINE BUTTONS, CALLBACK NAVIGATION & {Name} INTERPOLATION
+  // =========================================================================
+  describe("7. Inline Buttons, Callback Navigation & Placeholder Interpolation", () => {
+    it("validates URL buttons and blocks REQUEST_CONTACT in INLINE mode", () => {
+      const badUrlGraph: FlowGraph = {
+        version: 2,
+        nodes: [
+          { id: "start", position: { x: 0, y: 0 }, data: { nodeType: "START" } },
+          {
+            id: "menu",
+            position: { x: 0, y: 120 },
+            data: {
+              nodeType: "BUTTON_MENU",
+              text: "Links:",
+              buttonLayout: "INLINE",
+              buttons: [
+                {
+                  id: "b1",
+                  label: "Missing URL",
+                  actionType: "URL",
+                  url: "",
+                  isEnabled: true,
+                  order: 0,
+                },
+                {
+                  id: "b2",
+                  label: "Phone",
+                  actionType: "REQUEST_CONTACT",
+                  isEnabled: true,
+                  order: 1,
+                },
+              ],
+            },
+          },
+        ],
+        edges: [{ id: "e1", source: "start", target: "menu" }],
+      };
+
+      const res = validateFlowGraph(badUrlGraph);
+      expect(res.isValid).toBe(false);
+      expect(res.errors.some((e) => e.includes("URL is required"))).toBe(true);
+      expect(res.errors.some((e) => e.includes("Inline button mode does not support"))).toBe(true);
+    });
+
+    it("renders pure-URL menu as inline buttons by default, interpolates {Name}, and handles inline callbacks", async () => {
+      const inlineGraph: FlowGraph = {
+        version: 2,
+        nodes: [
+          { id: "start-node", position: { x: 0, y: 0 }, data: { nodeType: "START", title: "Start" } },
+          {
+            id: "menu-root",
+            position: { x: 0, y: 150 },
+            data: {
+              nodeType: "BUTTON_MENU",
+              title: "Main Menu",
+              text: "Hello {Name}! Choose a channel or open VIP:",
+              buttons: [
+                {
+                  id: "btn-ch1",
+                  label: "Channel 1 ",
+                  actionType: "URL",
+                  url: "https://t.me/channel_one",
+                  isEnabled: true,
+                  order: 0,
+                },
+                {
+                  id: "btn-vip",
+                  label: "VIP Menu",
+                  actionType: "TRANSITION",
+                  isEnabled: true,
+                  order: 1,
+                },
+              ],
+              buttonLayout: "INLINE",
+            },
+          },
+          {
+            id: "node-vip",
+            position: { x: 250, y: 300 },
+            data: {
+              nodeType: "TEXT",
+              title: "VIP Step",
+              text: "Welcome to VIP, {Name}!",
+              buttonLayout: "INLINE",
+              buttons: [
+                {
+                  id: "btn-vip-join",
+                  label: "Join VIP",
+                  actionType: "URL",
+                  url: "https://t.me/vip_channel",
+                  isEnabled: true,
+                  order: 0,
+                },
+                {
+                  id: "btn-vip-back",
+                  label: "Go Back",
+                  actionType: "BACK",
+                  isEnabled: true,
+                  order: 1,
+                },
+              ],
+            },
+          },
+        ],
+        edges: [
+          { id: "e-start", source: "start-node", target: "menu-root" },
+          { id: "e-vip", source: "menu-root", target: "node-vip", sourceHandle: "btn-vip" },
+        ],
+      };
+
+      await saveDraftFlow(botV2B, inlineGraph, staffAdmin);
+      await publishFlow(botV2B, staffAdmin);
+
+      // 1. Engine check: /start interpolates {Name} and builds inlineButtons
+      const userId = 70004001;
+      const startRes = await handleFlowStart(botV2B, {
+        telegramId: userId,
+        firstName: "Kyaw",
+        username: "kyaw_dev",
+      });
+
+      expect(startRes.hasFlow).toBe(true);
+      expect(startRes.steps![0].text).toBe("Hello Kyaw! Choose a channel or open VIP:");
+      expect(startRes.steps![0].inlineButtons).toHaveLength(2);
+      expect(startRes.steps![0].inlineButtons![0]).toEqual({
+        id: "btn-ch1",
+        label: "Channel 1",
+        actionType: "URL",
+        url: "https://t.me/channel_one",
+      });
+
+      const vipCbData = startRes.steps![0].inlineButtons![1].callbackData!;
+      expect(vipCbData).toBe(encodeFlowButtonCallbackData("menu-root", "btn-vip"));
+      expect(Buffer.byteLength(vipCbData, "utf8")).toBeLessThanOrEqual(64);
+
+      // 2. Callback transition to VIP Step
+      const cbVip = await handleFlowCallback(botV2B, userId, vipCbData, {
+        telegramUser: { firstName: "Kyaw", username: "kyaw_dev" },
+      });
+      expect(cbVip.handled).toBe(true);
+      expect(cbVip.steps![0].text).toBe("Welcome to VIP, Kyaw!");
+      expect(cbVip.steps![0].inlineButtons![0].url).toBe("https://t.me/vip_channel");
+
+      // 3. Callback BACK returns to Main Menu with {Name} preserved
+      const backCbData = cbVip.steps![0].inlineButtons![1].callbackData!;
+      const cbBack = await handleFlowCallback(botV2B, userId, backCbData, {
+        telegramUser: { firstName: "Kyaw", username: "kyaw_dev" },
+      });
+      expect(cbBack.handled).toBe(true);
+      expect(cbBack.actionType).toBe("NAVIGATE_BACK");
+      expect(cbBack.steps![0].text).toBe("Hello Kyaw! Choose a channel or open VIP:");
+
+      // 4. End-to-end grammY handler check: verify InlineKeyboard markup is sent (not ReplyKeyboard)
+      const sentPayloads: Array<{ method: string; payload: any }> = [];
+      const mockBot = createTelegramBot("123456789:mock_inline_token", botV2B);
+      mockBot.api.config.use(async (_prev, method, payload) => {
+        sentPayloads.push({ method, payload });
+        return {
+          ok: true,
+          result: {
+            message_id: 9001,
+            date: Math.floor(Date.now() / 1000),
+            chat: { id: (payload as any)?.chat_id || userId, type: "private" },
+            text: (payload as any)?.text || "",
+          },
+        } as any;
+      });
+
+      await mockBot.handleUpdate({
+        update_id: 777001,
+        message: {
+          message_id: 1,
+          date: Math.floor(Date.now() / 1000),
+          chat: { id: userId, type: "private", first_name: "Kyaw" },
+          from: { id: userId, is_bot: false, first_name: "Kyaw", username: "kyaw_dev" },
+          text: "/start",
+          entities: [{ type: "bot_command", offset: 0, length: 6 }],
+        },
+      });
+
+      const startSend = sentPayloads.find((p) => p.method === "sendMessage");
+      expect(startSend).toBeDefined();
+      expect(startSend!.payload.text).toBe("Hello Kyaw! Choose a channel or open VIP:");
+      expect(startSend!.payload.reply_markup.inline_keyboard).toEqual([
+        [{ text: "Channel 1", url: "https://t.me/channel_one" }],
+        [{ text: "VIP Menu", callback_data: vipCbData }],
+      ]);
+      expect(startSend!.payload.reply_markup.keyboard).toBeUndefined();
+
+      // Simulate tapping inline VIP Menu button via callback_query
+      sentPayloads.length = 0;
+      await mockBot.handleUpdate({
+        update_id: 777002,
+        callback_query: {
+          id: "cbq-1",
+          from: { id: userId, is_bot: false, first_name: "Kyaw", username: "kyaw_dev" },
+          chat_instance: "inst-1",
+          data: vipCbData,
+          message: {
+            message_id: 9001,
+            date: Math.floor(Date.now() / 1000),
+            chat: { id: userId, type: "private", first_name: "Kyaw" },
+          },
+        },
+      });
+
+      expect(sentPayloads.some((p) => p.method === "answerCallbackQuery")).toBe(true);
+      const vipSend = sentPayloads.find((p) => p.method === "sendMessage");
+      expect(vipSend?.payload.text).toBe("Welcome to VIP, Kyaw!");
+      expect(vipSend?.payload.reply_markup.inline_keyboard[0]).toEqual([
+        { text: "Join VIP", url: "https://t.me/vip_channel" },
+      ]);
+    });
+
+    it("automatically renders pure-URL BUTTON_MENU as inline even when buttonLayout is unset (AUTO)", async () => {
+      const autoUrlGraph: FlowGraph = {
+        version: 2,
+        nodes: [
+          { id: "start-node", position: { x: 0, y: 0 }, data: { nodeType: "START" } },
+          {
+            id: "menu-root",
+            position: { x: 0, y: 150 },
+            data: {
+              nodeType: "BUTTON_MENU",
+              text: "မင်္ဂလာပါ {Name} ရေ",
+              buttons: [
+                {
+                  id: "btn-1",
+                  label: "Channel A",
+                  actionType: "URL",
+                  url: "https://t.me/chan_a",
+                  isEnabled: true,
+                  order: 0,
+                },
+                {
+                  id: "btn-2",
+                  label: "Channel B",
+                  actionType: "URL",
+                  url: "https://t.me/chan_b",
+                  isEnabled: true,
+                  order: 1,
+                },
+              ],
+            },
+          },
+        ],
+        edges: [{ id: "e-start", source: "start-node", target: "menu-root" }],
+      };
+
+      await saveDraftFlow(botV2B, autoUrlGraph, staffAdmin);
+      await publishFlow(botV2B, staffAdmin);
+
+      const res = await handleFlowStart(botV2B, {
+        telegramId: 70004002,
+        firstName: "Min",
+      });
+      expect(res.steps![0].text).toBe("မင်္ဂလာပါ Min ရေ");
+      expect(res.steps![0].inlineButtons).toHaveLength(2);
+      expect(res.steps![0].inlineButtons!.map((b) => b.url)).toEqual([
+        "https://t.me/chan_a",
+        "https://t.me/chan_b",
+      ]);
     });
   });
 });

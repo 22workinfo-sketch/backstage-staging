@@ -8,8 +8,10 @@ import {
 import {
   handleFlowStart,
   handleFlowText,
+  handleFlowCallback,
   handleFlowContact,
   FlowExecutionStep,
+  FlowTextResult,
 } from "./flow/flow-engine";
 import { scheduleMessageDeletion } from "./deletion-service";
 import {
@@ -43,6 +45,20 @@ async function dispatchFlowExecutionSteps(
         inlineKeyboard.url(ub.text, ub.url).row();
       }
       replyMarkup = inlineKeyboard;
+    } else if (step.inlineButtons && step.inlineButtons.length > 0) {
+      const inlineKeyboard = new InlineKeyboard();
+      for (let idx = 0; idx < step.inlineButtons.length; idx++) {
+        const ib = step.inlineButtons[idx];
+        if (ib.actionType === "URL" && ib.url) {
+          inlineKeyboard.url(ib.label, ib.url);
+        } else if (ib.callbackData) {
+          inlineKeyboard.text(ib.label, ib.callbackData);
+        }
+        if (idx < step.inlineButtons.length - 1) {
+          inlineKeyboard.row();
+        }
+      }
+      replyMarkup = inlineKeyboard;
     } else if (step.buttons && step.buttons.length > 0) {
       const replyKeyboard = new Keyboard();
       for (const btn of step.buttons) {
@@ -60,18 +76,19 @@ async function dispatchFlowExecutionSteps(
     }
 
     let sentMsg: any = null;
+    const attachMarkup = isLastStep || Boolean(step.inlineButtons?.length || step.urlButtons?.length);
 
     if (step.nodeType === "IMAGE" && (step.mediaUrl || step.mediaStorageKey)) {
       const photoSrc = step.mediaUrl || step.mediaStorageKey;
       sentMsg = await ctx.replyWithPhoto(photoSrc, {
         caption: step.caption || undefined,
-        reply_markup: isLastStep ? replyMarkup : undefined,
+        reply_markup: attachMarkup ? replyMarkup : undefined,
       });
     } else if (step.nodeType === "VIDEO" && (step.mediaUrl || step.mediaStorageKey)) {
       const videoSrc = step.mediaUrl || step.mediaStorageKey;
       sentMsg = await ctx.replyWithVideo(videoSrc, {
         caption: step.caption || undefined,
-        reply_markup: isLastStep ? replyMarkup : undefined,
+        reply_markup: attachMarkup ? replyMarkup : undefined,
       });
     } else {
       const text = step.text || "Choose an option:";
@@ -93,6 +110,139 @@ async function dispatchFlowExecutionSteps(
       }
     }
   }
+}
+
+async function dispatchFlowResult(
+  ctx: any,
+  botId: string,
+  flowResult: FlowTextResult,
+  userId: number | string,
+  sourceLabel: string
+): Promise<boolean> {
+  if (flowResult.steps && flowResult.steps.length > 0) {
+    await dispatchFlowExecutionSteps(ctx, botId, flowResult.steps);
+    console.log(
+      `[Telegram Bot Flow V2] Handled interaction for user ${userId} via V2 steps`
+    );
+    return true;
+  }
+
+  // A. Menu Navigation (Submenu, Back, Main, Recovery)
+  if (
+    flowResult.actionType === "OPEN_SUBMENU" ||
+    flowResult.actionType === "NAVIGATE_BACK" ||
+    flowResult.actionType === "NAVIGATE_MAIN" ||
+    flowResult.actionType === "RECOVERED_TO_ROOT"
+  ) {
+    const replyKeyboard = new Keyboard();
+    const buttons = flowResult.buttons || [];
+    for (const btn of buttons) {
+      if (btn.actionType === "REQUEST_CONTACT") {
+        replyKeyboard.requestContact(btn.label).row();
+      } else {
+        replyKeyboard.text(btn.label).row();
+      }
+    }
+    if (!flowResult.isRoot) {
+      replyKeyboard.text("◀ Back").text("🏠 Main Menu").row();
+    }
+    replyKeyboard.resized();
+
+    await ctx.reply(flowResult.replyText || "Choose an option:", {
+      reply_markup: replyKeyboard,
+    });
+    console.log(
+      `[Telegram Bot Flow] Navigated (${flowResult.actionType}) for user ${userId} -> ${flowResult.menu?.title || "Menu"}`
+    );
+    return true;
+  }
+
+  // B. Send Text (with optional auto-delete)
+  if (flowResult.actionType === "SEND_TEXT") {
+    if (flowResult.replyText) {
+      const sent = await ctx.reply(flowResult.replyText);
+      console.log(
+        `[Telegram Bot Flow] Sent text reply for "${sourceLabel}" (user ${userId})`
+      );
+
+      if (flowResult.autoDeleteReply && flowResult.deleteAfterSeconds) {
+        try {
+          await scheduleMessageDeletion({
+            botId,
+            chatId: String(sent.chat.id),
+            messageId: sent.message_id,
+            deleteAfterSeconds: flowResult.deleteAfterSeconds,
+          });
+        } catch (schedErr) {
+          console.error(
+            "[AutoDelete Error] Failed to schedule deletion:",
+            schedErr instanceof Error ? schedErr.message : schedErr
+          );
+        }
+      }
+    }
+    return true;
+  }
+
+  // C. URL / External Link (Reply message with attached Inline URL Button)
+  if (flowResult.actionType === "URL") {
+    const inlineKeyboard = new InlineKeyboard().url(
+      flowResult.urlLabel || "🌐 Open Link",
+      flowResult.url || ""
+    );
+    await ctx.reply(
+      flowResult.replyText || "Please visit the official link below:",
+      { reply_markup: inlineKeyboard }
+    );
+    console.log(
+      `[Telegram Bot Flow] Sent URL inline button for "${sourceLabel}" (user ${userId})`
+    );
+    return true;
+  }
+
+  // D. Contact Request (Phone Number)
+  if (flowResult.actionType === "REQUEST_CONTACT") {
+    const contactKeyboard = new Keyboard()
+      .requestContact(flowResult.contactLabel || "📱 Share Phone Number")
+      .row();
+    if (!flowResult.isRoot) {
+      contactKeyboard.text("◀ Back").text("🏠 Main Menu").row();
+    }
+    contactKeyboard.resized();
+
+    await ctx.reply(
+      flowResult.replyText ||
+        "Please tap 'Share Phone Number' below to securely share your contact with support.",
+      { reply_markup: contactKeyboard }
+    );
+    return true;
+  }
+
+  // E. Join Channels
+  if (flowResult.actionType === "JOIN_CHANNELS") {
+    const channels = await getBotChannels(botId, true);
+    if (channels.length === 0) {
+      await ctx.reply(
+        "ℹ️ No official channels are currently configured for this bot."
+      );
+      return true;
+    }
+
+    const inlineKeyboard = new InlineKeyboard();
+    for (const ch of channels) {
+      inlineKeyboard.url(ch.buttonLabel, ch.inviteLink).row();
+    }
+    inlineKeyboard.text("🔄 Check Joined", `check_joined:${botId}`).row();
+
+    const promptText =
+      flowResult.replyText ||
+      "Please join our official channels below, then tap 'Check Joined' to verify your membership.";
+
+    await ctx.reply(promptText, { reply_markup: inlineKeyboard });
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -530,132 +680,8 @@ export function registerBotHandlers(bot: Bot, botId: string): void {
         });
 
         if (flowResult.hasFlow && flowResult.handled) {
-          // If Flow V2 emitted execution steps, dispatch them
-          if (flowResult.steps && flowResult.steps.length > 0) {
-            await dispatchFlowExecutionSteps(ctx, botId, flowResult.steps);
-            console.log(
-              `[Telegram Bot Flow V2] Handled text update for user ${from.id} via V2 steps`
-            );
-            return;
-          }
-
-          // A. Menu Navigation (Submenu, Back, Main, Recovery)
-          if (
-            flowResult.actionType === "OPEN_SUBMENU" ||
-            flowResult.actionType === "NAVIGATE_BACK" ||
-            flowResult.actionType === "NAVIGATE_MAIN" ||
-            flowResult.actionType === "RECOVERED_TO_ROOT"
-          ) {
-            const replyKeyboard = new Keyboard();
-            const buttons = flowResult.buttons || [];
-            for (const btn of buttons) {
-              if (btn.actionType === "REQUEST_CONTACT") {
-                replyKeyboard.requestContact(btn.label).row();
-              } else {
-                replyKeyboard.text(btn.label).row();
-              }
-            }
-            if (!flowResult.isRoot) {
-              replyKeyboard.text("◀ Back").text("🏠 Main Menu").row();
-            }
-            replyKeyboard.resized();
-
-            await ctx.reply(flowResult.replyText || "Choose an option:", {
-              reply_markup: replyKeyboard,
-            });
-            console.log(
-              `[Telegram Bot Flow] Navigated (${flowResult.actionType}) for user ${from.id} -> ${flowResult.menu?.title || "Menu"}`
-            );
-            return;
-          }
-
-          // B. Send Text (with optional auto-delete)
-          if (flowResult.actionType === "SEND_TEXT") {
-            if (flowResult.replyText) {
-              const sent = await ctx.reply(flowResult.replyText);
-              console.log(
-                `[Telegram Bot Flow] Sent text reply for "${text}" (user ${from.id})`
-              );
-
-              if (
-                flowResult.autoDeleteReply &&
-                flowResult.deleteAfterSeconds
-              ) {
-                try {
-                  await scheduleMessageDeletion({
-                    botId,
-                    chatId: String(sent.chat.id),
-                    messageId: sent.message_id,
-                    deleteAfterSeconds: flowResult.deleteAfterSeconds,
-                  });
-                } catch (schedErr) {
-                  console.error(
-                    "[AutoDelete Error] Failed to schedule deletion:",
-                    schedErr instanceof Error ? schedErr.message : schedErr
-                  );
-                }
-              }
-            }
-            return;
-          }
-
-          // C. URL / External Link (Reply message with attached Inline URL Button)
-          if (flowResult.actionType === "URL") {
-            const inlineKeyboard = new InlineKeyboard().url(
-              flowResult.urlLabel || "🌐 Open Link",
-              flowResult.url || ""
-            );
-            await ctx.reply(
-              flowResult.replyText || "Please visit the official link below:",
-              { reply_markup: inlineKeyboard }
-            );
-            console.log(
-              `[Telegram Bot Flow] Sent URL inline button for "${text}" (user ${from.id})`
-            );
-            return;
-          }
-
-          // D. Contact Request (Phone Number)
-          if (flowResult.actionType === "REQUEST_CONTACT") {
-            const contactKeyboard = new Keyboard()
-              .requestContact(flowResult.contactLabel || "📱 Share Phone Number")
-              .row();
-            if (!flowResult.isRoot) {
-              contactKeyboard.text("◀ Back").text("🏠 Main Menu").row();
-            }
-            contactKeyboard.resized();
-
-            await ctx.reply(
-              flowResult.replyText ||
-                "Please tap 'Share Phone Number' below to securely share your contact with support.",
-              { reply_markup: contactKeyboard }
-            );
-            return;
-          }
-
-          // E. Join Channels
-          if (flowResult.actionType === "JOIN_CHANNELS") {
-            const channels = await getBotChannels(botId, true);
-            if (channels.length === 0) {
-              await ctx.reply(
-                "ℹ️ No official channels are currently configured for this bot."
-              );
-              return;
-            }
-
-            const inlineKeyboard = new InlineKeyboard();
-            for (const ch of channels) {
-              inlineKeyboard.url(ch.buttonLabel, ch.inviteLink).row();
-            }
-            inlineKeyboard.text("🔄 Check Joined", `check_joined:${botId}`).row();
-
-            const promptText =
-              flowResult.replyText ||
-              "Please join our official channels below, then tap 'Check Joined' to verify your membership.";
-
-            await ctx.reply(promptText, { reply_markup: inlineKeyboard });
-            return;
-          }
+          const dispatched = await dispatchFlowResult(ctx, botId, flowResult, from.id, text);
+          if (dispatched) return;
         }
       }
 
@@ -803,6 +829,38 @@ export function registerBotHandlers(bot: Bot, botId: string): void {
           "Sorry, an unexpected error occurred while checking channel membership. Please try again later."
         );
       } catch {}
+      if (process.env.TELEGRAM_MODE === "webhook") throw error;
+    }
+  });
+
+  // 4.5 Handle Flow V2 Inline Button callback queries
+  bot.callbackQuery(/^fb:[0-9a-f]+$/, async (ctx) => {
+    try {
+      await ctx.answerCallbackQuery().catch(() => {});
+
+      const from = ctx.from;
+      const data = ctx.callbackQuery.data || "";
+      if (!from || !data) return;
+
+      const flowResult = await handleFlowCallback(botId, from.id, data, {
+        telegramUser: {
+          firstName: from.first_name,
+          lastName: from.last_name,
+          username: from.username,
+          languageCode: from.language_code,
+        },
+        getChatMemberFn: (chatId, userId) => ctx.api.getChatMember(chatId, userId),
+        updateId: ctx.update?.update_id,
+      });
+
+      if (flowResult.hasFlow && flowResult.handled) {
+        await dispatchFlowResult(ctx, botId, flowResult, from.id, data);
+      }
+    } catch (error) {
+      console.error(
+        "[Telegram Bot Error] Flow V2 callback_query error:",
+        error instanceof Error ? error.message : "Unknown error"
+      );
       if (process.env.TELEGRAM_MODE === "webhook") throw error;
     }
   });
