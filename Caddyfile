@@ -1,0 +1,11 @@
+{$APP_DOMAIN:botdek.io} {
+  encode zstd gzip
+
+  request_body {
+    max_size 260MB
+  }
+
+  reverse_proxy botdesk-web:3000 {
+    header_up X-Real-IP {remote_host}
+  }
+}

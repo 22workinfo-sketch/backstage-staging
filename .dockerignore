@@ -2,10 +2,14 @@
 # Docker ignore — keeps the build context lean
 # ============================================================
 
-# Never bake secrets into image
+# Never bake secrets or runtime media/backups into image
 .env
 .env.local
 .env.*
+uploads
+backups
+scratch
+*.bundle
 
 # Git
 .git

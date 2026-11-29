@@ -39,8 +39,9 @@ Thumbs.db
 # Testing coverage
 coverage/
 
-# Local uploaded media (non-public development storage)
+# Local uploaded media & DB backups (non-public runtime storage)
 uploads/
+backups/
 
 # TypeScript build info cache
 *.tsbuildinfo

@@ -1,10 +1,45 @@
 # ============================================================
-# Botdesk Full Stack Production — Docker Compose
-# Runs Web Dashboard (port 3000) + Telegram Bot Runner
-# Run with: docker compose -f docker-compose.prod.yml up -d --build
+# Botdesk Full Stack Production — Docker Compose (VPS All-in-One)
+# Services:
+#   - postgres     (PostgreSQL 18, matching Neon pg_version 18)
+#   - botdesk-web  (Next.js Web Dashboard & Support Inbox)
+#   - botdesk-bot  (Telegram Multi-Bot Poller & Post Scheduler)
+#   - caddy        (Optional auto-HTTPS reverse proxy via `--profile caddy`)
+#
+# Standard start (if VPS already runs Nginx/Traefik on 80/443):
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# With built-in Caddy HTTPS (when ports 80/443 are free on VPS):
+#   docker compose -f docker-compose.prod.yml --profile caddy up -d --build
 # ============================================================
 
 services:
+  # Local PostgreSQL 18 Database
+  postgres:
+    image: postgres:18-alpine
+    container_name: botdesk-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-backstage_db}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # Official postgres:18 image stores versioned data inside /var/lib/postgresql
+      - botdesk_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-backstage_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
   # Next.js Web Dashboard & Support Inbox
   botdesk-web:
     build:
@@ -12,10 +47,21 @@ services:
       dockerfile: Dockerfile
     container_name: botdesk-web-app
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
-      - "3000:3000"
+      - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    volumes:
+      - botdesk_uploads:/app/uploads
     env_file:
       - .env
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     logging:
       driver: json-file
       options:
@@ -29,11 +75,57 @@ services:
       dockerfile: Dockerfile.bot
     container_name: botdesk-bot-runner
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     command: sh -c "npx prisma migrate deploy && node node_modules/tsx/dist/cli.mjs src/bot/index.ts"
+    volumes:
+      - botdesk_uploads:/app/uploads
     env_file:
       - .env
+    healthcheck:
+      test: ["CMD", "node", "-e", "process.exit(0)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "5"
+
+  # Optional Automatic HTTPS Reverse Proxy (enable with `--profile caddy`)
+  caddy:
+    image: caddy:2-alpine
+    container_name: botdesk-caddy
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      botdesk-web:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-botdek.io}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - botdesk_caddy_data:/data
+      - botdesk_caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  botdesk_pg_data:
+    name: botdesk_pg_data
+  botdesk_uploads:
+    name: botdesk_uploads
+  botdesk_caddy_data:
+    name: botdesk_caddy_data
+  botdesk_caddy_config:
+    name: botdesk_caddy_config

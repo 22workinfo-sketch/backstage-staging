@@ -40,9 +40,10 @@ COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next ./.next
 
-# Security non-root user
+# Security non-root user (pre-create uploads dir so named volumes inherit 1001:1001 ownership)
 RUN addgroup --system --gid 1001 nodejs \
     && adduser --system --uid 1001 nextjs \
+    && mkdir -p /app/uploads/posts \
     && chown -R nextjs:nodejs /app
 
 USER nextjs
