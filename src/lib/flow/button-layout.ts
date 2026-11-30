@@ -1,4 +1,47 @@
-import { FlowNodeButton, FlowNodeButtonLayout } from "./types";
+import { FlowNodeButton, FlowNodeButtonLayout, TelegramButtonStyle } from "./types";
+
+export const TELEGRAM_BUTTON_STYLES: ReadonlyArray<{
+  value: TelegramButtonStyle | "";
+  label: string;
+  dotClass: string;
+  previewClass: string;
+}> = [
+  {
+    value: "",
+    label: "Default",
+    dotClass: "bg-slate-400",
+    previewClass:
+      "bg-[#0d121c] hover:bg-[#0c2538] text-slate-200 hover:text-[#38bdf8] border-slate-800 hover:border-sky-500/30",
+  },
+  {
+    value: "primary",
+    label: "Blue",
+    dotClass: "bg-sky-500",
+    previewClass:
+      "bg-sky-600/90 hover:bg-sky-500 text-white border-sky-400/50",
+  },
+  {
+    value: "success",
+    label: "Green",
+    dotClass: "bg-emerald-500",
+    previewClass:
+      "bg-emerald-600/90 hover:bg-emerald-500 text-white border-emerald-400/50",
+  },
+  {
+    value: "danger",
+    label: "Red",
+    dotClass: "bg-rose-500",
+    previewClass:
+      "bg-rose-600/90 hover:bg-rose-500 text-white border-rose-400/50",
+  },
+];
+
+export function getTelegramButtonStyleMeta(style?: TelegramButtonStyle | null) {
+  return (
+    TELEGRAM_BUTTON_STYLES.find((s) => s.value === (style || "")) ||
+    TELEGRAM_BUTTON_STYLES[0]
+  );
+}
 
 /**
  * Resolves whether a V2 node's buttons should render as Telegram Inline buttons

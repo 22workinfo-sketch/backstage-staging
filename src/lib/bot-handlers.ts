@@ -53,6 +53,11 @@ async function dispatchFlowExecutionSteps(
           inlineKeyboard.url(ib.label, ib.url);
         } else if (ib.callbackData) {
           inlineKeyboard.text(ib.label, ib.callbackData);
+        } else {
+          continue;
+        }
+        if (ib.style) {
+          inlineKeyboard.style(ib.style);
         }
         if (idx < step.inlineButtons.length - 1) {
           inlineKeyboard.row();
@@ -63,10 +68,14 @@ async function dispatchFlowExecutionSteps(
       const replyKeyboard = new Keyboard();
       for (const btn of step.buttons) {
         if (btn.actionType === "REQUEST_CONTACT") {
-          replyKeyboard.requestContact(btn.label).row();
+          replyKeyboard.requestContact(btn.label);
         } else {
-          replyKeyboard.text(btn.label).row();
+          replyKeyboard.text(btn.label);
         }
+        if (btn.style) {
+          replyKeyboard.style(btn.style);
+        }
+        replyKeyboard.row();
       }
       if (!step.isRoot && !step.isEnd && step.nodeType !== "REQUEST_PHONE" && step.nodeType !== "START") {
         replyKeyboard.text("◀ Back").text("🏠 Main Menu").row();
@@ -190,6 +199,9 @@ async function dispatchFlowResult(
       flowResult.urlLabel || "🌐 Open Link",
       flowResult.url || ""
     );
+    if (flowResult.buttonStyle) {
+      inlineKeyboard.style(flowResult.buttonStyle);
+    }
     await ctx.reply(
       flowResult.replyText || "Please visit the official link below:",
       { reply_markup: inlineKeyboard }

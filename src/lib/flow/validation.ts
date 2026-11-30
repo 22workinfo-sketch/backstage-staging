@@ -330,6 +330,16 @@ function validateNodeButtons(
         );
       }
     }
+
+    if (
+      btn.style != null &&
+      btn.style !== "" &&
+      !["primary", "success", "danger"].includes(btn.style)
+    ) {
+      errors.push(
+        `${prefix} ('${trimmed}'): Invalid button color style '${btn.style}'. Must be 'primary', 'success', or 'danger'.`
+      );
+    }
   }
 }
 

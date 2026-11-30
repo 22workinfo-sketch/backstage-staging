@@ -3,7 +3,10 @@
 import React, { memo } from "react";
 import { Handle, Position, NodeProps } from "reactflow";
 import { FlowNodeData, FlowNodeType } from "@/lib/flow/types";
-import { resolveEffectiveButtonLayout } from "@/lib/flow/button-layout";
+import {
+  resolveEffectiveButtonLayout,
+  getTelegramButtonStyleMeta,
+} from "@/lib/flow/button-layout";
 
 const NODE_STYLES: Record<
   FlowNodeType,
@@ -194,26 +197,35 @@ export const FlowCanvasNode = memo(({ data, selected }: NodeProps<FlowNodeData>)
               </span>
             </div>
             <div className="space-y-1.5">
-              {data.buttons?.map((btn) => (
-                <div
-                  key={btn.id}
-                  className="relative flex items-center justify-between bg-black/40 hover:bg-black/70 px-2.5 py-1.5 rounded-lg border border-white/10 text-[11px] text-slate-100 transition-colors shadow-xs"
-                >
-                  <span className="truncate pr-4 font-medium flex items-center gap-1">
-                    <span className="truncate">{btn.label || "Untitled Button"}</span>
-                    {btn.actionType === "URL" && (
-                      <span className="text-[10px] text-[#38bdf8] flex-shrink-0">↗</span>
-                    )}
-                  </span>
-                  {/* Distinct source handle for each button */}
-                  <Handle
-                    type="source"
-                    id={btn.id}
-                    position={Position.Right}
-                    className="!w-3 !h-3 !bg-amber-400 !border-2 !border-slate-950 hover:!bg-amber-300 hover:!scale-125 !transition-all"
-                  />
-                </div>
-              ))}
+              {data.buttons?.map((btn) => {
+                const styleMeta = getTelegramButtonStyleMeta(btn.style);
+                return (
+                  <div
+                    key={btn.id}
+                    className="relative flex items-center justify-between bg-black/40 hover:bg-black/70 px-2.5 py-1.5 rounded-lg border border-white/10 text-[11px] text-slate-100 transition-colors shadow-xs"
+                  >
+                    <span className="truncate pr-4 font-medium flex items-center gap-1.5">
+                      {btn.style && (
+                        <span
+                          className={`w-2 h-2 rounded-full flex-shrink-0 ${styleMeta.dotClass}`}
+                          title={`Button color: ${styleMeta.label}`}
+                        />
+                      )}
+                      <span className="truncate">{btn.label || "Untitled Button"}</span>
+                      {btn.actionType === "URL" && (
+                        <span className="text-[10px] text-[#38bdf8] flex-shrink-0">↗</span>
+                      )}
+                    </span>
+                    {/* Distinct source handle for each button */}
+                    <Handle
+                      type="source"
+                      id={btn.id}
+                      position={Position.Right}
+                      className="!w-3 !h-3 !bg-amber-400 !border-2 !border-slate-950 hover:!bg-amber-300 hover:!scale-125 !transition-all"
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

@@ -1015,5 +1015,120 @@ describe("Bot Flow Builder V2: Visual Canvas, Engine, Nodes & Safety Suite", () 
         "https://t.me/chan_b",
       ]);
     });
+
+    it("applies Telegram button color styles (primary, success, danger) to inline keyboards and validates invalid styles", async () => {
+      const invalidColorGraph: FlowGraph = {
+        version: 2,
+        nodes: [
+          { id: "start", position: { x: 0, y: 0 }, data: { nodeType: "START" } },
+          {
+            id: "menu",
+            position: { x: 0, y: 120 },
+            data: {
+              nodeType: "BUTTON_MENU",
+              text: "Colored menu",
+              buttons: [
+                {
+                  id: "b1",
+                  label: "Bad Color",
+                  actionType: "URL",
+                  url: "https://t.me/test",
+                  style: "purple" as any,
+                  isEnabled: true,
+                  order: 0,
+                },
+              ],
+            },
+          },
+        ],
+        edges: [{ id: "e1", source: "start", target: "menu" }],
+      };
+
+      const invalidRes = validateFlowGraph(invalidColorGraph);
+      expect(invalidRes.isValid).toBe(false);
+      expect(invalidRes.errors.some((e) => e.includes("Invalid button color style"))).toBe(true);
+
+      const coloredGraph: FlowGraph = {
+        version: 2,
+        nodes: [
+          { id: "start-node", position: { x: 0, y: 0 }, data: { nodeType: "START" } },
+          {
+            id: "menu-root",
+            position: { x: 0, y: 150 },
+            data: {
+              nodeType: "BUTTON_MENU",
+              text: "Choose a colored link:",
+              buttons: [
+                {
+                  id: "b-blue",
+                  label: "Blue Channel",
+                  actionType: "URL",
+                  url: "https://t.me/blue_ch",
+                  style: "primary",
+                  isEnabled: true,
+                  order: 0,
+                },
+                {
+                  id: "b-green",
+                  label: "Green Channel",
+                  actionType: "URL",
+                  url: "https://t.me/green_ch",
+                  style: "success",
+                  isEnabled: true,
+                  order: 1,
+                },
+                {
+                  id: "b-red",
+                  label: "Red VIP",
+                  actionType: "URL",
+                  url: "https://t.me/red_vip",
+                  style: "danger",
+                  isEnabled: true,
+                  order: 2,
+                },
+              ],
+            },
+          },
+        ],
+        edges: [{ id: "e-start", source: "start-node", target: "menu-root" }],
+      };
+
+      await saveDraftFlow(botV2B, coloredGraph, staffAdmin);
+      await publishFlow(botV2B, staffAdmin);
+
+      const sentPayloads: Array<{ method: string; payload: any }> = [];
+      const mockBot = createTelegramBot("123456789:mock_color_token", botV2B);
+      mockBot.api.config.use(async (_prev, method, payload) => {
+        sentPayloads.push({ method, payload });
+        return {
+          ok: true,
+          result: {
+            message_id: 9010,
+            date: Math.floor(Date.now() / 1000),
+            chat: { id: (payload as any)?.chat_id || 70004003, type: "private" },
+            text: (payload as any)?.text || "",
+          },
+        } as any;
+      });
+
+      await mockBot.handleUpdate({
+        update_id: 777010,
+        message: {
+          message_id: 10,
+          date: Math.floor(Date.now() / 1000),
+          chat: { id: 70004003, type: "private", first_name: "Su" },
+          from: { id: 70004003, is_bot: false, first_name: "Su" },
+          text: "/start",
+          entities: [{ type: "bot_command", offset: 0, length: 6 }],
+        },
+      });
+
+      const sendMsg = sentPayloads.find((p) => p.method === "sendMessage");
+      expect(sendMsg?.payload.reply_markup.inline_keyboard).toEqual([
+        [{ text: "Blue Channel", url: "https://t.me/blue_ch", style: "primary" }],
+        [{ text: "Green Channel", url: "https://t.me/green_ch", style: "success" }],
+        [{ text: "Red VIP", url: "https://t.me/red_vip", style: "danger" }],
+      ]);
+    });
   });
 });

@@ -46,10 +46,13 @@ export type FlowNodeType =
   | "USER_INPUT"
   | "END";
 
+export type TelegramButtonStyle = "primary" | "success" | "danger";
+
 export interface FlowNodeButton {
   id: string;
   label: string;
   actionType: "TRANSITION" | "URL" | "BACK" | "MAIN_MENU" | "REQUEST_CONTACT";
+  style?: TelegramButtonStyle | null;
   replyText?: string | null;
   url?: string | null;
   autoDeleteReply?: boolean;

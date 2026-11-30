@@ -6,9 +6,13 @@ import {
   FlowNodeData,
   FlowNodeButton,
   FlowNodeButtonLayout,
+  TelegramButtonStyle,
   FlowNodeType,
 } from "@/lib/flow/types";
-import { resolveEffectiveButtonLayout } from "@/lib/flow/button-layout";
+import {
+  resolveEffectiveButtonLayout,
+  TELEGRAM_BUTTON_STYLES,
+} from "@/lib/flow/button-layout";
 import { safeFetchJson } from "@/lib/api-client";
 
 interface NodeInspectorProps {
@@ -387,6 +391,32 @@ export function NodeInspector({
                       className="w-full bg-[#131926] border border-slate-700/80 rounded-lg px-2 py-1 text-xs text-white"
                     />
                   )}
+
+                  <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                    <span className="text-[11px] text-slate-400 mr-0.5">Color:</span>
+                    {TELEGRAM_BUTTON_STYLES.map((opt) => {
+                      const active = (btn.style || "") === opt.value;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() =>
+                            handleUpdateButton(idx, {
+                              style: (opt.value || undefined) as TelegramButtonStyle | undefined,
+                            })
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium border transition-colors cursor-pointer ${
+                            active
+                              ? "bg-slate-800 text-white border-sky-400/60"
+                              : "bg-[#131926] text-slate-400 border-slate-800 hover:text-slate-200"
+                          }`}
+                        >
+                          <span className={`w-2 h-2 rounded-full ${opt.dotClass}`} />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ))}
             </div>

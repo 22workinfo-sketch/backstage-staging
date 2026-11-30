@@ -1,8 +1,11 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { FlowGraph, FlowNodeType } from "@/lib/flow/types";
-import { resolveEffectiveButtonLayout } from "@/lib/flow/button-layout";
+import { FlowGraph, FlowNodeType, TelegramButtonStyle } from "@/lib/flow/types";
+import {
+  resolveEffectiveButtonLayout,
+  getTelegramButtonStyleMeta,
+} from "@/lib/flow/button-layout";
 
 interface FlowSimulatorProps {
   graph: FlowGraph;
@@ -17,7 +20,13 @@ interface SimMessage {
   mediaUrl?: string;
   mediaType?: "IMAGE" | "VIDEO";
   caption?: string;
-  buttons?: Array<{ id: string; label: string; actionType: string; url?: string | null }>;
+  buttons?: Array<{
+    id: string;
+    label: string;
+    actionType: string;
+    url?: string | null;
+    style?: TelegramButtonStyle | null;
+  }>;
   buttonStyle?: "INLINE" | "KEYBOARD";
   isInputPrompt?: boolean;
 }
@@ -411,22 +420,31 @@ export function FlowSimulator({ graph, botName, onClose }: FlowSimulatorProps) {
                             : "flex flex-wrap gap-1.5"
                         }
                       >
-                        {m.buttons.map((btn) => (
-                          <button
-                            key={btn.id}
-                            onClick={() => handleButtonClick(btn)}
-                            className={`bg-[#0d121c] hover:bg-[#0c2538] text-slate-200 hover:text-[#38bdf8] text-xs px-3 py-1.5 rounded-lg border border-slate-800 hover:border-sky-500/30 transition-colors cursor-pointer ${
-                              m.buttonStyle === "INLINE"
-                                ? "w-full flex items-center justify-between"
-                                : ""
-                            }`}
-                          >
-                            <span>{btn.label}</span>
-                            {btn.actionType === "URL" && (
-                              <span className="text-[10px] text-[#38bdf8]">↗</span>
-                            )}
-                          </button>
-                        ))}
+                        {m.buttons.map((btn) => {
+                          const styleMeta = getTelegramButtonStyleMeta(btn.style);
+                          return (
+                            <button
+                              key={btn.id}
+                              onClick={() => handleButtonClick(btn)}
+                              className={`${styleMeta.previewClass} text-xs px-3 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                                m.buttonStyle === "INLINE"
+                                  ? "w-full flex items-center justify-between"
+                                  : ""
+                              }`}
+                            >
+                              <span>{btn.label}</span>
+                              {btn.actionType === "URL" && (
+                                <span
+                                  className={`text-[10px] ${
+                                    btn.style ? "text-white/90" : "text-[#38bdf8]"
+                                  }`}
+                                >
+                                  ↗
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}

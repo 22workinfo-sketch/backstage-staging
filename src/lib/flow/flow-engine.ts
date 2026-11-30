@@ -10,6 +10,7 @@ import {
   FlowGraphEdge,
   FlowNodeButton,
   FlowNodeButtonLayout,
+  TelegramButtonStyle,
   FlowNodeType,
   AnyFlowStructure,
 } from "./types";
@@ -23,6 +24,7 @@ export interface FlowInlineButton {
   id: string;
   label: string;
   actionType: FlowNodeButton["actionType"];
+  style?: TelegramButtonStyle;
   url?: string | null;
   callbackData?: string;
 }
@@ -83,6 +85,7 @@ export interface FlowTextResult {
   replyText?: string;
   url?: string;
   urlLabel?: string;
+  buttonStyle?: TelegramButtonStyle;
   menu?: FlowMenu;
   buttons?: FlowButton[];
   button?: FlowButton;
@@ -132,11 +135,13 @@ function buildStepInlineButtons(
   for (const btn of buttons) {
     if (!btn.isEnabled || btn.actionType === "REQUEST_CONTACT") continue;
     const label = btn.label.trim() || btn.label;
+    const style = btn.style || undefined;
     if (btn.actionType === "URL" && btn.url?.trim()) {
       inline.push({
         id: btn.id,
         label,
         actionType: "URL",
+        ...(style ? { style } : {}),
         url: btn.url.trim(),
       });
     } else {
@@ -144,6 +149,7 @@ function buildStepInlineButtons(
         id: btn.id,
         label,
         actionType: btn.actionType,
+        ...(style ? { style } : {}),
         callbackData: encodeFlowButtonCallbackData(nodeId, btn.id),
       });
     }
@@ -983,6 +989,7 @@ async function executeMatchedNodeButton(params: {
         "Please visit the official link below:",
       url: matchedButton.url || "",
       urlLabel: matchedButton.label,
+      buttonStyle: matchedButton.style || undefined,
       button: {
         id: matchedButton.id,
         label: matchedButton.label,
