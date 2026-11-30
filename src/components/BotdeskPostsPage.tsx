@@ -193,16 +193,21 @@ export function BotdeskPostsPage({
   const [checkingPermission, setCheckingPermission] = useState(false);
 
   useEffect(() => {
-    if (!selectedBotId || !selectedChannelId) {
+    const botChannels = channelsByBot[selectedBotId] || [];
+    const channelBelongsToBot = botChannels.some((c) => c.id === selectedChannelId);
+    if (!selectedBotId || !selectedChannelId || !channelBelongsToBot) {
+      setCheckingPermission(false);
       setPermissionCheck(null);
       return;
     }
 
     let isMounted = true;
+    const controller = new AbortController();
     setCheckingPermission(true);
 
     fetch(
-      `/api/bots/${selectedBotId}/channels/${selectedChannelId}/permissions`
+      `/api/bots/${selectedBotId}/channels/${selectedChannelId}/permissions`,
+      { signal: controller.signal }
     )
       .then((res) => res.json())
       .then((data) => {
@@ -219,6 +224,7 @@ export function BotdeskPostsPage({
         }
       })
       .catch((err) => {
+        if (err?.name === "AbortError") return;
         if (isMounted) {
           setPermissionCheck({
             status: "UNKNOWN",
@@ -233,8 +239,9 @@ export function BotdeskPostsPage({
 
     return () => {
       isMounted = false;
+      controller.abort();
     };
-  }, [selectedBotId, selectedChannelId]);
+  }, [selectedBotId, selectedChannelId, channelsByBot]);
 
   // Composer Form state
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
@@ -1683,7 +1690,12 @@ export function BotdeskPostsPage({
             </label>
             <select
               value={selectedBotId}
-              onChange={(e) => setSelectedBotId(e.target.value)}
+              onChange={(e) => {
+                const nextBotId = e.target.value;
+                const nextChannels = channelsByBot[nextBotId] || [];
+                setSelectedBotId(nextBotId);
+                setSelectedChannelId(nextChannels[0]?.id || "");
+              }}
               className="text-xs min-h-[42px] w-full py-2 px-3.5 rounded-xl bg-[#0d121c] border border-slate-800 text-white font-medium focus:outline-none focus:border-[#38bdf8] focus:ring-1 focus:ring-sky-500/40 transition cursor-pointer"
             >
               {bots.map((b) => (
@@ -1755,6 +1767,10 @@ export function BotdeskPostsPage({
                   </>
                 )}
               </span>
+            ) : channels.length === 0 ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> No channels configured
+              </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-slate-800/60 text-slate-400 border border-slate-700/80">
                 <span className="w-1.5 h-1.5 rounded-full bg-slate-500" /> Select a channel
@@ -1762,11 +1778,15 @@ export function BotdeskPostsPage({
             )}
           </div>
 
-          {permissionCheck && (
+          {permissionCheck ? (
             <span className="text-[11px] text-slate-400 italic">
               {permissionCheck.message}
             </span>
-          )}
+          ) : !checkingPermission && channels.length === 0 ? (
+            <span className="text-[11px] text-amber-300/90 italic">
+              Add a target channel for this bot in the Channels tab first.
+            </span>
+          ) : null}
         </div>
       </div>
 
