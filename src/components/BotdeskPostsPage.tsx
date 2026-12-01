@@ -264,6 +264,31 @@ export function BotdeskPostsPage({
 
   const selectedTelegramAsset = telegramAssets.find((a) => a.id === selectedTelegramAssetId);
 
+  // `sendAsDocument` is only configurable for VIDEO posts; never leak a stored VIDEO preference to ALBUM/TEXT/IMAGE/TG_VIDEO.
+  const effectiveSendAsDocument = postType === "VIDEO" ? sendAsDocument : false;
+  const isSpoilerDisabled =
+    postType === "TEXT" ||
+    postType === "ALBUM" ||
+    effectiveSendAsDocument ||
+    (postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE");
+  const effectiveHasSpoiler = isSpoilerDisabled ? false : hasSpoiler;
+
+  const buildBasePostPayload = () => ({
+    postType,
+    content: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? "" : content,
+    mediaPath,
+    mediaOriginalName,
+    mediaMimeType,
+    mediaSizeBytes,
+    albumItems: postType === "ALBUM" ? albumItems : undefined,
+    buttons: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? [] : buttons,
+    disableNotification,
+    hasSpoiler: effectiveHasSpoiler,
+    sendAsDocument: effectiveSendAsDocument,
+    telegramAssetId: postType === "TELEGRAM_VIDEO" ? selectedTelegramAssetId : null,
+    telegramReuseMethod: postType === "TELEGRAM_VIDEO" ? telegramReuseMethod : null,
+  });
+
   // Fetch Telegram media assets for the selected bot
   useEffect(() => {
     if (!selectedBotId) {
@@ -1271,7 +1296,7 @@ export function BotdeskPostsPage({
       }
     }
 
-    if (hasSpoiler && sendAsDocument) {
+    if (effectiveHasSpoiler && effectiveSendAsDocument) {
       setStatusMessage({
         type: "error",
         text: "Telegram does not support media spoiler when sending files as documents.",
@@ -1286,19 +1311,7 @@ export function BotdeskPostsPage({
       const payload = {
         botId: selectedBotId,
         channelId: selectedChannelId,
-        postType,
-        content: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? "" : content,
-        mediaPath,
-        mediaOriginalName,
-        mediaMimeType,
-        mediaSizeBytes,
-        albumItems: postType === "ALBUM" ? albumItems : undefined,
-        buttons: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? [] : buttons,
-        disableNotification,
-        hasSpoiler,
-        sendAsDocument,
-        telegramAssetId: postType === "TELEGRAM_VIDEO" ? selectedTelegramAssetId : null,
-        telegramReuseMethod: postType === "TELEGRAM_VIDEO" ? telegramReuseMethod : null,
+        ...buildBasePostPayload(),
       };
 
       const url = editingPostId
@@ -1426,8 +1439,8 @@ export function BotdeskPostsPage({
         albumItems: postType === "ALBUM" ? albumItems : undefined,
         buttonsConfig: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? [] : buttons,
         disableNotification,
-        hasSpoiler,
-        sendAsDocument,
+        hasSpoiler: effectiveHasSpoiler,
+        sendAsDocument: effectiveSendAsDocument,
         telegramAssetId: postType === "TELEGRAM_VIDEO" ? selectedTelegramAssetId : null,
         telegramReuseMethod: postType === "TELEGRAM_VIDEO" ? telegramReuseMethod : null,
         status: publishMode === "SCHEDULE" ? "SCHEDULED" : "DRAFT",
@@ -1455,19 +1468,7 @@ export function BotdeskPostsPage({
         const schedulePayload = {
           botId: selectedBotId,
           channelId: selectedChannelId,
-          postType,
-          content: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? "" : content,
-          mediaPath,
-          mediaOriginalName,
-          mediaMimeType,
-          mediaSizeBytes,
-          albumItems: postType === "ALBUM" ? albumItems : undefined,
-          buttons: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? [] : buttons,
-          disableNotification,
-          hasSpoiler,
-          sendAsDocument,
-          telegramAssetId: postType === "TELEGRAM_VIDEO" ? selectedTelegramAssetId : null,
-          telegramReuseMethod: postType === "TELEGRAM_VIDEO" ? telegramReuseMethod : null,
+          ...buildBasePostPayload(),
           status: "SCHEDULED",
           scheduledDate,
           scheduledTime,
@@ -1516,21 +1517,7 @@ export function BotdeskPostsPage({
           `/api/bots/${selectedBotId}/channels/${selectedChannelId}/posts`,
           {
             method: "POST",
-            body: {
-              postType,
-              content: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? "" : content,
-              mediaPath,
-              mediaOriginalName,
-              mediaMimeType,
-              mediaSizeBytes,
-              albumItems: postType === "ALBUM" ? albumItems : undefined,
-              buttons: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? [] : buttons,
-              disableNotification,
-              hasSpoiler,
-              sendAsDocument,
-              telegramAssetId: postType === "TELEGRAM_VIDEO" ? selectedTelegramAssetId : null,
-              telegramReuseMethod: postType === "TELEGRAM_VIDEO" ? telegramReuseMethod : null,
-            },
+            body: buildBasePostPayload(),
           }
         );
         if (!createOk || !createData) {
@@ -2584,15 +2571,15 @@ export function BotdeskPostsPage({
                 {/* Media spoiler */}
                 <label
                   className={`flex items-start gap-3 p-3 rounded-xl border border-slate-800 bg-[#0d121c] transition ${
-                    postType === "TEXT" || postType === "ALBUM" || sendAsDocument || (postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE")
+                    isSpoilerDisabled
                       ? "opacity-50 cursor-not-allowed"
                       : "cursor-pointer hover:border-slate-700 hover:bg-[#0f1522]"
                   }`}
                 >
                   <input
                     type="checkbox"
-                    checked={hasSpoiler}
-                    disabled={postType === "TEXT" || postType === "ALBUM" || sendAsDocument || (postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE")}
+                    checked={effectiveHasSpoiler}
+                    disabled={isSpoilerDisabled}
                     onChange={(e) => setHasSpoiler(e.target.checked)}
                     className="mt-0.5 rounded border-slate-700 text-[#38bdf8] focus:ring-0"
                   />
@@ -2608,7 +2595,7 @@ export function BotdeskPostsPage({
                         ? "For albums, spoiler blur is configured per slide in the album list above."
                         : postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE"
                         ? "Telegram does not support spoiler blur when forwarding existing messages."
-                        : sendAsDocument
+                        : effectiveSendAsDocument
                         ? "Telegram does not support spoiler animation when sending files as documents."
                         : "Blurs photo/video until channel subscribers tap to reveal."}
                     </p>
@@ -2958,12 +2945,12 @@ export function BotdeskPostsPage({
                     📸 Album ({albumItems.length})
                   </span>
                 )}
-                {hasSpoiler && !sendAsDocument && postType !== "TEXT" && postType !== "ALBUM" && (
+                {effectiveHasSpoiler && (
                   <span className="px-2 py-0.5 rounded-full text-[9px] font-semibold bg-rose-950/40 text-rose-300 border border-rose-800/50">
                     🙈 Spoiler
                   </span>
                 )}
-                {postType === "VIDEO" && sendAsDocument && (
+                {postType === "VIDEO" && effectiveSendAsDocument && (
                   <span className="px-2 py-0.5 rounded-full text-[9px] font-semibold bg-[#0c2538] text-[#38bdf8] border border-sky-500/30">
                     📄 Document
                   </span>
@@ -3017,7 +3004,7 @@ export function BotdeskPostsPage({
                       src={`/api/media/posts/${mediaPath}`}
                       alt="Preview"
                       className={`w-full h-auto object-cover max-h-[260px] ${
-                        hasSpoiler
+                        effectiveHasSpoiler
                           ? "filter blur-md hover:filter-none transition-all duration-300 cursor-pointer"
                           : ""
                       }`}
@@ -3027,7 +3014,7 @@ export function BotdeskPostsPage({
                       [Photo Placeholder] Upload an image above to preview
                     </div>
                   )}
-                  {hasSpoiler && mediaPath && (
+                  {effectiveHasSpoiler && mediaPath && (
                     <div className="absolute top-2 right-2 pointer-events-none">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-950/80 text-rose-300 border border-rose-700/60 shadow-md">
                         🙈 Spoiler Blur (Hover to Peek)
@@ -3040,7 +3027,7 @@ export function BotdeskPostsPage({
               {/* Uploaded Video Preview in Bubble */}
               {postType === "VIDEO" && (
                 <>
-                  {sendAsDocument ? (
+                  {effectiveSendAsDocument ? (
                     /* Video sent as Document Card */
                     <div className="rounded-xl border border-white/10 bg-black/30 p-3 flex items-center gap-3">
                       <div className="w-10 h-10 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-xl flex-shrink-0">
@@ -3068,7 +3055,7 @@ export function BotdeskPostsPage({
                           controls
                           src={`/api/media/posts/${mediaPath}`}
                           className={`w-full max-h-[260px] object-contain ${
-                            hasSpoiler
+                            effectiveHasSpoiler
                               ? "filter blur-md hover:filter-none transition-all duration-300"
                               : ""
                           }`}
@@ -3078,7 +3065,7 @@ export function BotdeskPostsPage({
                           [Video Placeholder] Upload a video above to preview
                         </div>
                       )}
-                      {hasSpoiler && mediaPath && (
+                      {effectiveHasSpoiler && mediaPath && (
                         <div className="absolute top-2 right-2 pointer-events-none">
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-950/80 text-rose-300 border border-rose-700/60 shadow-md">
                             🙈 Spoiler Blur (Hover/Tap to Peek)
@@ -3184,7 +3171,7 @@ export function BotdeskPostsPage({
                       </span>
                     </div>
                   </div>
-                  {hasSpoiler && telegramReuseMethod === "SEND_VIDEO" && (
+                  {effectiveHasSpoiler && telegramReuseMethod === "SEND_VIDEO" && (
                     <div className="absolute top-2 right-2 pointer-events-none">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-950/80 text-rose-300 border border-rose-700/60 shadow-md">
                         🙈 Spoiler Blur
