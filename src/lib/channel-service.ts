@@ -80,6 +80,12 @@ export function validateTelegramChatId(chatId: string): string {
     );
   }
 
+  // Telegram channel/supergroup IDs always start with -100 (12+ digits total).
+  // If an admin enters e.g. "1004359909017" without the leading "-", normalize it.
+  if (/^100\d{9,17}$/.test(trimmed)) {
+    return `-${trimmed}`;
+  }
+
   return trimmed;
 }
 

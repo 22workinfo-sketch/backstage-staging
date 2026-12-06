@@ -57,6 +57,7 @@ describe("Telegram Channel Management & Voluntary Membership Verification", () =
 
       // Valid numeric IDs
       expect(validateTelegramChatId("-1001234567890")).toBe("-1001234567890");
+      expect(validateTelegramChatId("1004359909017")).toBe("-1004359909017");
       expect(validateTelegramChatId("-987654321")).toBe("-987654321");
       expect(validateTelegramChatId("123456789")).toBe("123456789");
 

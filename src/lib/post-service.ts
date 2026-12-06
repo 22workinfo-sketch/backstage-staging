@@ -710,10 +710,13 @@ export async function checkBotChannelPermissions(
       rawError.includes("bot is not a member") ||
       rawError.includes("forbidden")
     ) {
+      const trimmedId = String(channel.telegramChatId || "").trim();
+      const missingMinusPrefix = /^100\d{9,17}$/.test(trimmedId);
       return {
         status: "NOT_ADMIN",
-        message:
-          "Bot is not in the channel or channel was not found. Add your bot as an Administrator in Telegram.",
+        message: missingMinusPrefix
+          ? `Channel ID "${trimmedId}" is missing the "-" prefix. Telegram channel IDs must start with "-100" (update it to "-${trimmedId}" in Channels).`
+          : "Bot is not in the channel or channel was not found. Add your bot as an Administrator in Telegram.",
         canPost: false,
       };
     }
