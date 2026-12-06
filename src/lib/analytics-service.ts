@@ -128,7 +128,18 @@ export async function prepareTrackedPostButtons(params: {
   const { postId, botId, channelId, buttons, trackClicks = true, trackingBaseUrl } = params;
   if (!buttons.length || !trackClicks) return buttons;
 
-  const baseUrl = resolvePublicTrackingBaseUrl(trackingBaseUrl);
+  let baseUrl = resolvePublicTrackingBaseUrl(trackingBaseUrl);
+  if (!baseUrl) {
+    try {
+      const ws = await prisma.workspaceSettings.findUnique({
+        where: { id: "default" },
+        select: { publicAppUrl: true },
+      });
+      baseUrl = resolvePublicTrackingBaseUrl(ws?.publicAppUrl);
+    } catch {
+      // Ignore if workspace_settings table is not yet migrated
+    }
+  }
   if (!baseUrl) return buttons;
 
   const existingLinks = await prisma.channelPostLink.findMany({

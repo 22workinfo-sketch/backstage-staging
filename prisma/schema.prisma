@@ -604,3 +604,17 @@ model ChannelPostClick {
   @@index([botId, clickedAt])
   @@map("channel_post_clicks")
 }
+
+model WorkspaceSettings {
+  id                    String   @id @default("default")
+  workspaceName         String   @default("Botdesk Workspace")
+  publicAppUrl          String?
+  defaultTimezone       String   @default("Asia/Yangon")
+  defaultTrackClicks    Boolean  @default(true)
+  activityRetentionDays Int      @default(180)
+  updatedByUserId       String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@map("workspace_settings")
+}

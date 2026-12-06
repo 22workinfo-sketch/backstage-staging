@@ -86,7 +86,7 @@ function resolveRouteInfo(pathname: string): { nav: NavId; breadcrumb: string } 
     return { nav: "activity", breadcrumb: "Channel Activity" };
   }
   if (pathname.startsWith("/workspace")) {
-    return { nav: "workspace", breadcrumb: "Workspace" };
+    return { nav: "workspace", breadcrumb: "Workspace Settings" };
   }
   if (pathname.startsWith("/bots/")) {
     return { nav: "bots", breadcrumb: "Bot Details" };
@@ -316,7 +316,7 @@ export function BotdeskLayout({
     },
     {
       id: "workspace",
-      label: "Workspace",
+      label: "Workspace Settings",
       href: "/workspace",
       icon: (
         <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
