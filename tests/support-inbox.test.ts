@@ -14,7 +14,7 @@ import { deliverInboxReplies } from "../src/lib/inbox/delivery";
 import { GET as management } from "../src/app/api/bots/route";
 import { GET as inboxList, PUT as setMode } from "../src/app/api/inbox/[botId]/route";
 import { GET as download } from "../src/app/api/inbox/[botId]/[threadId]/files/[id]/route";
-import { GET as inboxThread, POST as postReply } from "../src/app/api/inbox/[botId]/[threadId]/route";
+import { GET as inboxThread, PATCH as patchThread, POST as postReply } from "../src/app/api/inbox/[botId]/[threadId]/route";
 
 function update(id: number, text: string, chat = 91) {
   return { update_id: id, message: { message_id: id, date: 1700000000 + id,
@@ -234,5 +234,87 @@ describe("Telegram support inbox", () => {
       { params: { botId, threadId } }
     );
     expect(thread304.status).toBe(304);
+  });
+
+  it("captures, searches, invalidates ETags, and syncs Telegram usernames", async () => {
+    const first = update(81, "hello", 888478);
+    (first.message.from as any).username = "soethiha_tg";
+    await receiveSupportUpdate(botId, first);
+
+    const noHandle = update(82, "no username here", 888479);
+    await receiveSupportUpdate(botId, noHandle);
+
+    const byUsername = await listThreads(agent, botId, new URLSearchParams({ q: "@soethiha_tg" }));
+    expect(byUsername.items).toHaveLength(1);
+    expect(byUsername.items[0].username).toBe("soethiha_tg");
+    expect(byUsername.items[0].chatId).toBe("888478");
+
+    const byChatId = await listThreads(agent, botId, new URLSearchParams({ q: "888479" }));
+    expect(byChatId.items).toHaveLength(1);
+    expect(byChatId.items[0].username).toBeNull();
+
+    const noHandleId = byChatId.items[0].id;
+    const cookie = COOKIE_NAME + "=" + await createSessionToken(agent);
+    const listRes1 = await inboxList(
+      new NextRequest("http://localhost:3000/api/inbox/" + botId, { headers: { cookie, host: "localhost:3000" } }),
+      { params: { botId } }
+    );
+    const listEtag1 = listRes1.headers.get("etag")!;
+    const threadRes1 = await inboxThread(
+      new NextRequest("http://localhost:3000/api/inbox/" + botId + "/" + noHandleId, { headers: { cookie, host: "localhost:3000" } }),
+      { params: { botId, threadId: noHandleId } }
+    );
+    const threadEtag1 = threadRes1.headers.get("etag")!;
+    const threadBody1 = await threadRes1.json();
+    expect(threadBody1.platform).toBe("telegram");
+    expect(threadBody1.chatId).toBe("888479");
+    expect(threadBody1.username).toBeNull();
+
+    // Syncing profile updates username and busts both list and thread ETags
+    const api = telegram.createTelegramApi("1234:fixture");
+    const getChatSpy = vi.spyOn(api, "getChat").mockResolvedValue({
+      id: 888479,
+      type: "private",
+      first_name: "Customer",
+      username: "fresh_handle",
+    } as any);
+    vi.spyOn(telegram, "createTelegramApi").mockReturnValue(api);
+    try {
+      const syncReq = new NextRequest("http://localhost:3000/api/inbox/" + botId + "/" + noHandleId, {
+        method: "PATCH",
+        headers: { cookie, host: "localhost:3000", origin: "http://localhost:3000", "content-type": "application/json" },
+        body: JSON.stringify({ action: "syncProfile" }),
+      });
+      const syncRes = await patchThread(syncReq, { params: { botId, threadId: noHandleId } });
+      expect(syncRes.status).toBe(200);
+      expect(await syncRes.json()).toEqual({ ok: true, username: "fresh_handle" });
+      expect(getChatSpy).toHaveBeenCalledWith("888479");
+    } finally {
+      vi.restoreAllMocks();
+    }
+
+    const listRes2 = await inboxList(
+      new NextRequest("http://localhost:3000/api/inbox/" + botId, {
+        headers: { cookie, host: "localhost:3000", "if-none-match": listEtag1 },
+      }),
+      { params: { botId } }
+    );
+    expect(listRes2.status).toBe(200);
+
+    const threadRes2 = await inboxThread(
+      new NextRequest("http://localhost:3000/api/inbox/" + botId + "/" + noHandleId, {
+        headers: { cookie, host: "localhost:3000", "if-none-match": threadEtag1 },
+      }),
+      { params: { botId, threadId: noHandleId } }
+    );
+    expect(threadRes2.status).toBe(200);
+    expect((await threadRes2.json()).username).toBe("fresh_handle");
+
+    // Edited message updates username if customer changes it on Telegram
+    const edited = { ...noHandle.message, edit_date: 1700000100, text: "edited msg" };
+    (edited.from as any).username = "edited_handle";
+    await receiveSupportUpdate(botId, { update_id: 83, edited_message: edited });
+    const afterEdit = await readThread(agent, botId, noHandleId, null);
+    expect(afterEdit.username).toBe("edited_handle");
   });
 });

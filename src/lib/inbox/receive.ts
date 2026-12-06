@@ -78,7 +78,10 @@ export async function receiveSupportUpdate(botId: string, update: Update): Promi
   if (!bot.isActive || !message?.from || message.from.is_bot) return true;
   const person = message.from;
   const chatId = String(chat.id);
-  const name = [person.first_name, person.last_name].filter(Boolean).join(" ");
+  const rawUsername = person.username ?? ("username" in chat ? chat.username : undefined);
+  const username = typeof rawUsername === "string" && rawUsername.trim() ? rawUsername.trim() : null;
+  const rawName = [person.first_name, person.last_name].filter(Boolean).join(" ").trim();
+  const name = rawName || (username ? `@${username}` : `Telegram User (${chatId.slice(-4)})`);
   const file = attachment(message);
   const body = message.text ?? message.caption ?? (file ? "" : "[Telegram message]");
   const updateId = BigInt(update.update_id);
@@ -86,7 +89,7 @@ export async function receiveSupportUpdate(botId: string, update: Update): Promi
     // The native upsert also serializes concurrent deliveries for this chat.
     const thread = await tx.supportConversation.upsert({
       where: { botId_chatId: { botId, chatId } },
-      create: { botId, chatId, name, username: person.username },
+      create: { botId, chatId, name, username },
       update: { chatId }, select: { id: true },
     });
     const source = { conversationId: thread.id, telegramMessageId: message.message_id };
@@ -97,10 +100,15 @@ export async function receiveSupportUpdate(botId: string, update: Update): Promi
     });
     if (created.count) {
       await tx.supportConversation.update({
-        where: { id: thread.id }, data: { name, username: person.username ?? null, resolved: false, lastActivityAt: new Date() },
+        where: { id: thread.id }, data: { name, username, resolved: false, lastActivityAt: new Date() },
       });
     } else if (update.edited_message) {
-      await tx.supportMessage.updateMany({ where: { ...source, updateId: { lt: updateId } }, data });
+      const edited = await tx.supportMessage.updateMany({ where: { ...source, updateId: { lt: updateId } }, data });
+      if (edited.count) {
+        await tx.supportConversation.update({
+          where: { id: thread.id }, data: { name, username },
+        });
+      }
     }
   }, { timeout: 15000 });
   return true;

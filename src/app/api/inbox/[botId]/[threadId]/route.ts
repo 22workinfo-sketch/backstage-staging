@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { inboxRequest, readPayload } from "@/lib/inbox/http";
-import { getThreadEtag, matchesEtag, readThread, queueReply, changeThread } from "@/lib/inbox/threads";
+import { getThreadEtag, matchesEtag, readThread, queueReply, changeThread, syncThreadProfile } from "@/lib/inbox/threads";
 import { InboxError } from "@/lib/inbox/access";
 import { getStorageProvider } from "@/lib/storage";
 
@@ -68,6 +68,10 @@ export async function POST(req: NextRequest, { params }: Context) {
 export async function PATCH(req: NextRequest, { params }: Context) {
   return inboxRequest(req, async user => {
     const { action, messageId, name, emoji } = await readPayload(req);
+    if (action === "syncProfile") {
+      const result = await syncThreadProfile(user, params.botId, params.threadId);
+      return NextResponse.json({ ok: true, ...result });
+    }
     await changeThread(user, params.botId, params.threadId, action, messageId, name, emoji);
     return NextResponse.json({ ok: true });
   });

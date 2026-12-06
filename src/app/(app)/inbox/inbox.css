@@ -58,9 +58,21 @@
 .inbox-row:nth-child(3n+2) .inbox-avatar { background: #3b3052; color: #e5d6fe; }
 .inbox-row:nth-child(3n+3) .inbox-avatar { background: #254435; color: #b3ebcf; }
 .inbox-row-text, .inbox-person { display: flex; min-width: 0; flex: 1; flex-direction: column; }
-.inbox-row-text > *, .inbox-person > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inbox-name-display { display: flex; align-items: center; gap: .4rem; }
-.inbox-name-display h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.inbox-row-text > *, .inbox-person > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-row-username { font-size: .73rem; color: var(--cyan); font-weight: 500; line-height: 1.25; margin-top: .08rem; }
+.inbox-name-display { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.inbox-name-display h2 { margin: 0; font-size: 1rem; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-username-pill { flex-shrink: 0; display: inline-flex; align-items: center; font-size: .74rem; font-weight: 600; color: var(--cyan); background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.28); border-radius: 999px; padding: .06rem .5rem; text-decoration: none; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background .15s, border-color .15s; }
+.inbox-username-pill:hover { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.5); }
+.inbox-meta-copy-icon { flex-shrink: 0; background: transparent; border: none; color: var(--subtle); cursor: pointer; font-size: .75rem; padding: .1rem .3rem; border-radius: .25rem; transition: color .15s, background .15s; }
+.inbox-meta-copy-icon:hover { color: var(--cyan); background: #1e2c3d; }
+.inbox-thread-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; margin-top: .18rem; min-width: 0; }
+.inbox-meta-chip, .inbox-meta-sync { background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); color: var(--subtle); border-radius: .35rem; padding: .06rem .4rem; font-size: .71rem; cursor: pointer; line-height: 1.35; transition: color .15s, border-color .15s, background .15s; }
+.inbox-meta-chip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.inbox-meta-chip:hover, .inbox-meta-sync:hover:enabled { color: var(--ink); border-color: rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.08); }
+.inbox-meta-muted { font-size: .71rem; color: #64748b; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.07); border-radius: .35rem; padding: .05rem .4rem; line-height: 1.35; }
+.inbox-meta-sep { color: #475569; font-size: .75rem; }
+.inbox-sync-note { font-size: .71rem; color: var(--cyan); }
 .inbox-name-edit-btn { background: transparent; border: none; cursor: pointer; opacity: .75; font-size: .85rem; padding: .15rem .35rem; border-radius: .25rem; transition: opacity .15s, background .15s; }
 .inbox-name-edit-btn:hover { opacity: 1; background: #1e2c3d; }
 .inbox-name-form { display: flex; align-items: center; gap: .35rem; max-width: 100%; }
@@ -282,6 +294,7 @@
 }
 .inbox-message-meta { font-size: .71rem; flex-wrap: wrap; gap: .2rem .6rem; }
 .inbox-message-meta strong { color: #a0dce7; }
+.inbox-msg-username { color: var(--cyan); font-weight: 500; opacity: .9; }
 .inbox-message p { margin-top: .25rem; white-space: pre-wrap; line-height: 1.65; }
 .inbox-message a { color: var(--cyan); text-decoration: underline; }
 .inbox-delivery, .inbox-problem { display: block; margin-top: .3rem; }

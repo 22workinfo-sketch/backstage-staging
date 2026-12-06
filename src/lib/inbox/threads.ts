@@ -45,7 +45,7 @@ export async function getThreadsEtag(user: AdminSession, botId: string, query: U
       SELECT (
         COALESCE((
           SELECT COUNT(*)::text || ':' || COALESCE(MAX("lastActivityAt")::text, '') || ':' ||
-            COALESCE(BIT_XOR(hashtext(id || ':' || COALESCE("ownerId", '') || ':' || name || ':' || resolved::text))::text, '0')
+            COALESCE(BIT_XOR(hashtext(id || ':' || COALESCE("ownerId", '') || ':' || name || ':' || COALESCE(username, '') || ':' || resolved::text))::text, '0')
           FROM support_conversations WHERE "botId" = ${botId}
         ), '0::0')
         || '|' ||
@@ -71,7 +71,7 @@ export async function getThreadEtag(user: AdminSession, botId: string, threadId:
   try {
     const [row] = await prisma.$queryRaw<{ sig: string | null }[]>`
       SELECT (
-        c.id || ':' || COALESCE(c."ownerId", '') || ':' || c.name || ':' || c.resolved::text || '|' ||
+        c.id || ':' || COALESCE(c."ownerId", '') || ':' || c.name || ':' || COALESCE(c.username, '') || ':' || c.resolved::text || '|' ||
         COALESCE((
           SELECT COUNT(*)::text || ':' || COALESCE(MAX(m.id)::text, '0') || ':' ||
             COALESCE(BIT_XOR(hashtext(m.id::text || ':' || m.status || ':' || COALESCE(m.reactions, '') || ':' || md5(m.body)))::text, '0')
@@ -100,10 +100,14 @@ export async function listThreads(user: AdminSession, botId: string, query: URLS
     where: {
       botId, resolved: filter === "resolved",
       ...(filter === "mine" ? { ownerId: user.id } : {}),
-      ...(search ? { OR: [{ name: { contains: search, mode: "insensitive" } }, { username: { contains: search.replace(/^@/, ""), mode: "insensitive" } }] } : {}),
+      ...(search ? { OR: [
+        { name: { contains: search, mode: "insensitive" } },
+        { username: { contains: search.replace(/^@/, ""), mode: "insensitive" } },
+        { chatId: { contains: search } },
+      ] } : {}),
     },
     orderBy: [{ lastActivityAt: "desc" }, { id: "asc" }], skip: page * PAGE_SIZE, take: PAGE_SIZE + 1,
-    select: { id: true, name: true, username: true, lastActivityAt: true, owner,
+    select: { id: true, chatId: true, name: true, username: true, lastActivityAt: true, owner,
       messages: { orderBy: { id: "desc" }, take: 1, select: { id: true, body: true, attachmentName: true, status: true } } },
   });
   return { items: rows.slice(0, PAGE_SIZE).map(({ messages, ...item }) => ({
@@ -119,13 +123,14 @@ export async function readThread(user: AdminSession, botId: string, threadId: st
   if (before && !/^[1-9]\d{0,17}$/.test(before)) throw new InboxError(400, "Invalid message cursor.");
   const thread = await prisma.supportConversation.findFirst({
     where: { id: threadId, botId },
-    select: { id: true, name: true, username: true, owner, resolved: true,
+    select: { id: true, chatId: true, name: true, username: true, bot: { select: { username: true } }, owner, resolved: true,
       messages: { where: before ? { id: { lt: BigInt(before) } } : {}, orderBy: { id: "desc" },
         take: PAGE_SIZE + 1, select: messageFields } },
   });
   if (!thread) throw new InboxError(404, "Conversation unavailable.");
-  const { messages, ...info } = thread;
-  return { ...info, hasOlder: messages.length > PAGE_SIZE,
+  const { messages, bot: threadBot, ...info } = thread;
+  const platform = threadBot.username.startsWith("facebook:") ? "messenger" : "telegram";
+  return { ...info, platform, hasOlder: messages.length > PAGE_SIZE,
     messages: messages.slice(0, PAGE_SIZE).reverse().map(m => {
       let parsedReactions: Array<{ emoji: string; count: number; byStaff?: boolean; byCustomer?: boolean }> = [];
       if (m.reactions) {
@@ -206,6 +211,42 @@ export async function queueReply(
     });
     return { id: message.id.toString() };
   });
+}
+
+export async function syncThreadProfile(user: AdminSession, botId: string, threadId: string) {
+  await requireInboxBot(user, botId);
+  const thread = await prisma.supportConversation.findFirst({
+    where: { id: threadId, botId },
+    select: {
+      id: true,
+      chatId: true,
+      bot: { select: { username: true, encryptedToken: true, tokenEnvVar: true } },
+    },
+  });
+  if (!thread) throw new InboxError(404, "Conversation unavailable.");
+  if (thread.bot.username.startsWith("facebook:") || thread.bot.tokenEnvVar === "MESSENGER_PAGE_ACCESS_TOKEN") {
+    throw new InboxError(400, "Telegram profile refresh is only supported for Telegram conversations.");
+  }
+  const token = resolveBotToken(thread.bot);
+  if (!token) throw new InboxError(503, "Bot credentials are unavailable.");
+
+  const api = createTelegramApi(token, { timeoutSeconds: 10 });
+  let chat: Awaited<ReturnType<typeof api.getChat>>;
+  try {
+    chat = await api.getChat(thread.chatId);
+  } catch {
+    throw new InboxError(502, "Could not fetch customer profile from Telegram.");
+  }
+  const username =
+    "username" in chat && typeof chat.username === "string" && chat.username.trim()
+      ? chat.username.trim()
+      : null;
+
+  await prisma.supportConversation.update({
+    where: { id: thread.id },
+    data: { username },
+  });
+  return { username };
 }
 
 export async function changeThread(user: AdminSession, botId: string, threadId: string, action: unknown, messageId?: unknown, newName?: unknown, emoji?: unknown) {

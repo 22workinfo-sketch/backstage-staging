@@ -16,6 +16,7 @@ import {
 type Bot = { id: string; name: string; username: string; supportInboxEnabled: boolean };
 type ThreadItem = {
   id: string;
+  chatId?: string;
   name: string;
   username: string | null;
   preview: string;
@@ -98,7 +99,7 @@ export function SupportInbox({ initialBots, role, userId }: { initialBots: Bot[]
       // 2. Desktop notification
       if (getNotificationPermission() === "granted") {
         showDesktopNotification({
-          title: `💬 New message from ${newIncomingItem.name}`,
+          title: `💬 New message from ${newIncomingItem.name}${newIncomingItem.username ? ` (@${newIncomingItem.username})` : ""}`,
           body: newIncomingItem.preview || "Sent a message / file",
           tag: `chat-${newIncomingItem.id}`,
           onClick: () => {
@@ -110,7 +111,7 @@ export function SupportInbox({ initialBots, role, userId }: { initialBots: Bot[]
 
       // 3. Tab title alert if not currently viewing
       if (document.hidden || selected !== newIncomingItem.id) {
-        setUnreadTitleAlert(1, newIncomingItem.name);
+        setUnreadTitleAlert(1, newIncomingItem.username ? `${newIncomingItem.name} (@${newIncomingItem.username})` : newIncomingItem.name);
       }
     }
   }, [list?.data?.items, soundEnabled, selected]);
@@ -189,7 +190,7 @@ export function SupportInbox({ initialBots, role, userId }: { initialBots: Bot[]
         <div className="inbox-list-tools">
           <div className="inbox-list-title"><h2>Conversations</h2>{role === "SUPER_ADMIN" &&
             <button className="inbox-quiet" disabled={busy} onClick={() => setMode(false)} title="Turn off support mode for this bot">Turn off inbox</button>}</div>
-          <input type="search" placeholder="Search conversations" aria-label="Search conversations" value={q}
+          <input type="search" placeholder="Search name, @username, or ID" aria-label="Search conversations" value={q}
             onChange={e => { setQ(e.target.value); setPage(0); }} />
           <LayoutGroup id="inbox-filters">
             <div className="inbox-filters">{[["all","Open"],["mine","Mine"],["resolved","Resolved"]].map(([key, label]) => {
@@ -233,7 +234,11 @@ export function SupportInbox({ initialBots, role, userId }: { initialBots: Bot[]
                     />
                   )}
                   <Avatar name={t.name} />
-                  <span className="inbox-row-text"><strong>{t.name}</strong><small>{t.preview}</small></span>
+                  <span className="inbox-row-text">
+                    <strong>{t.name}</strong>
+                    {t.username && <span className="inbox-row-username">@{t.username}</span>}
+                    <small>{t.preview}</small>
+                  </span>
                   <time className="tabular-nums" dateTime={t.lastActivityAt}>{timeLabel(t.lastActivityAt)}</time>
                 </motion.button>
               );

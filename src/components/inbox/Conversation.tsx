@@ -10,7 +10,7 @@ type Message = { id: string; body: string; status: string; attachmentName: strin
   sentParts: number; createdAt: string; sender: { email: string } | null;
   replyToId?: string | null; replyToText?: string | null; replyToSender?: string | null;
   reactions?: Reaction[]; };
-type Thread = { id: string; name: string; username: string | null; owner: { id: string; email: string } | null;
+type Thread = { id: string; chatId: string; platform: "telegram" | "messenger"; name: string; username: string | null; owner: { id: string; email: string } | null;
   resolved: boolean; messages: Message[]; hasOlder: boolean };
 const statuses: Record<string, string> = { QUEUED: "Queued", SENDING: "Sending", SENT: "Sent to Telegram",
   FAILED: "Failed", UNCERTAIN: "Delivery unconfirmed", CANCELLED: "Stopped" };
@@ -47,6 +47,7 @@ export function Conversation({ url, userId, supervisor, onBack, onChange }: {
   const [editingNameValue, setEditingNameValue] = useState("");
   const [replyingTo, setReplyingTo] = useState<{ id: string; text: string; sender: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [syncNote, setSyncNote] = useState("");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -267,6 +268,26 @@ export function Conversation({ url, userId, supervisor, onBack, onChange }: {
     const ok = await mutate("PATCH", { action: "rename", name: editingNameValue.trim() });
     if (ok) setIsEditingName(false);
   }
+  async function syncProfile() {
+    if (locked.current || !thread || thread.platform !== "telegram") return;
+    locked.current = true; setBusy(true); setError(""); setSyncNote("");
+    try {
+      const res = await requestJson<{ ok: boolean; username: string | null }>(url, {
+        method: "PATCH",
+        body: { action: "syncProfile" },
+        signal: AbortSignal.timeout(15000),
+      });
+      setRevision(r => r + 1);
+      onChange();
+      setSyncNote(res.username ? `Updated @${res.username}` : "No @username set on Telegram");
+      setTimeout(() => setSyncNote(""), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not refresh Telegram profile.");
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  }
   return <motion.article
     initial={{ opacity: 0, x: 8 }}
     animate={{ opacity: 1, x: 0 }}
@@ -296,6 +317,27 @@ export function Conversation({ url, userId, supervisor, onBack, onChange }: {
         ) : (
           <div className="inbox-name-display">
             <h2>{thread?.name || "Conversation"}</h2>
+            {thread?.username && (
+              <>
+                <a
+                  href={`https://t.me/${encodeURIComponent(thread.username)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inbox-username-pill"
+                  title={`Open @${thread.username} on Telegram`}
+                >
+                  @{thread.username}
+                </a>
+                <button
+                  type="button"
+                  className="inbox-meta-copy-icon"
+                  onClick={() => handleCopy("@" + thread.username!, "header-username")}
+                  title="Copy @username"
+                >
+                  {copiedId === "header-username" ? "✓" : "📋"}
+                </button>
+              </>
+            )}
             {thread && (
               <button
                 type="button"
@@ -311,7 +353,37 @@ export function Conversation({ url, userId, supervisor, onBack, onChange }: {
             )}
           </div>
         )}
-        <small>{thread?.username ? "@" + thread.username + " · " : ""}{thread?.owner?.email || "Unassigned"}</small>
+        <div className="inbox-thread-meta">
+          {thread?.platform === "telegram" && (
+            <>
+              {!thread.username && (
+                <span className="inbox-meta-muted" title="This customer has not set a Telegram @username">
+                  No @username
+                </span>
+              )}
+              <button
+                type="button"
+                className="inbox-meta-chip"
+                onClick={() => handleCopy(thread.chatId, "header-chatid")}
+                title="Copy Telegram numeric ID"
+              >
+                {copiedId === "header-chatid" ? "✓ Copied ID" : `ID: ${thread.chatId}`}
+              </button>
+              <button
+                type="button"
+                className="inbox-meta-sync"
+                disabled={busy}
+                onClick={() => void syncProfile()}
+                title="Check Telegram for latest @username"
+              >
+                ↻
+              </button>
+              <span className="inbox-meta-sep" aria-hidden="true">·</span>
+            </>
+          )}
+          <small>{thread?.owner?.email || "Unassigned"}</small>
+          {syncNote && <span className="inbox-sync-note">{syncNote}</span>}
+        </div>
       </div>
       {thread && <div className="inbox-thread-actions">
         <button disabled={busy} onClick={() => change(thread.owner?.id === userId ? "release" : "claim")}>
@@ -398,6 +470,7 @@ export function Conversation({ url, userId, supervisor, onBack, onChange }: {
             </div>
           )}
           <div className="inbox-message-meta"><strong>{m.status === "RECEIVED" ? thread.name : m.sender?.email || "Support team"}</strong>
+            {m.status === "RECEIVED" && thread.username && <span className="inbox-msg-username">@{thread.username}</span>}
             <time dateTime={m.createdAt} title={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</time></div>
         {m.body && <p dir="auto">{m.body}</p>}
         {m.attachmentName && (
