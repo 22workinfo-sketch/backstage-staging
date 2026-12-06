@@ -1,7 +1,7 @@
 import { StorageProvider } from "./types";
 import { LocalStorageProvider } from "./local-provider";
 import { S3StorageProvider } from "./s3-provider";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "../prisma";
 
 export * from "./types";
 export * from "./local-provider";

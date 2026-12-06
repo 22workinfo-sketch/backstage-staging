@@ -1,7 +1,7 @@
 import path from "path";
 import fs from "fs";
 import { StorageProvider, StoragePutResult, StorageGetResult } from "./types";
-import { UPLOADS_POSTS_DIR } from "@/lib/post-service";
+import { UPLOADS_POSTS_DIR } from "../post-service";
 
 export class LocalStorageProvider implements StorageProvider {
   readonly name = "local" as const;
