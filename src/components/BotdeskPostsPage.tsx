@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { InlineUrlButton, ChannelPermissionResult } from "@/lib/post-service";
@@ -81,6 +82,7 @@ export interface PostItemDTO {
   albumMessageIds?: number[] | null;
   buttonMessageId?: number | null;
   buttonsConfig?: InlineUrlButton[] | null;
+  trackClicks?: boolean;
   disableNotification?: boolean;
   hasSpoiler?: boolean;
   sendAsDocument?: boolean;
@@ -248,6 +250,7 @@ export function BotdeskPostsPage({
   const [postType, setPostType] = useState<"TEXT" | "IMAGE" | "VIDEO" | "ALBUM" | "TELEGRAM_VIDEO">("TEXT");
   const [content, setContent] = useState("");
   const [buttons, setButtons] = useState<InlineUrlButton[]>([]);
+  const [trackClicks, setTrackClicks] = useState(true);
   const [disableNotification, setDisableNotification] = useState(false);
   const [hasSpoiler, setHasSpoiler] = useState(false);
   const [sendAsDocument, setSendAsDocument] = useState(false);
@@ -282,6 +285,7 @@ export function BotdeskPostsPage({
     mediaSizeBytes,
     albumItems: postType === "ALBUM" ? albumItems : undefined,
     buttons: postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE" ? [] : buttons,
+    trackClicks,
     disableNotification,
     hasSpoiler: effectiveHasSpoiler,
     sendAsDocument: effectiveSendAsDocument,
@@ -478,6 +482,7 @@ export function BotdeskPostsPage({
     setPostType("TEXT");
     setContent("");
     setButtons([]);
+    setTrackClicks(true);
     setDisableNotification(false);
     setHasSpoiler(false);
     try {
@@ -509,6 +514,7 @@ export function BotdeskPostsPage({
     setPostType(post.postType);
     setContent(post.content || "");
     setButtons(post.buttonsConfig || []);
+    setTrackClicks(post.trackClicks !== false);
     setDisableNotification(Boolean(post.disableNotification));
     setHasSpoiler(Boolean(post.hasSpoiler));
     setSendAsDocument(Boolean(post.sendAsDocument));
@@ -1666,6 +1672,12 @@ export function BotdeskPostsPage({
             Prepare, preview, schedule, and broadcast rich announcements to Telegram channels.
           </p>
         </div>
+        <Link
+          href="/statistics"
+          className="text-xs py-2 px-3.5 rounded-xl bg-[#0c2538] hover:bg-[#13354f] text-[#38bdf8] border border-sky-500/30 font-semibold transition self-start sm:self-auto"
+        >
+          📊 View Post Statistics
+        </Link>
       </div>
 
       {/* Target Selector & Bot Permission Bar */}
@@ -2685,6 +2697,17 @@ export function BotdeskPostsPage({
                       </button>
                     </div>
                   ))}
+                  <label className="flex items-center gap-2 pt-1 text-[11px] text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={trackClicks}
+                      onChange={(e) => setTrackClicks(e.target.checked)}
+                      className="rounded border-slate-700 text-[#38bdf8] focus:ring-0"
+                    />
+                    <span>
+                      Track button clicks & CTR (wraps HTTPS URLs with <code className="text-[#38bdf8]">/r/…</code> redirect analytics)
+                    </span>
+                  </label>
                 </div>
               )}
             </div>

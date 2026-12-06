@@ -5,7 +5,7 @@
   "description": "Telegram Bot Backstage - Local MVP",
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
-    "build": "next build",
+    "build": "prisma generate && next build",
     "start": "next start",
     "start:local": "next start -H 127.0.0.1",
     "bot": "tsx src/bot/index.ts",

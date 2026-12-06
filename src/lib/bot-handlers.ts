@@ -19,6 +19,7 @@ import {
   checkUserChannelMemberships,
 } from "./channel-service";
 import { recordChannelActivityEvent } from "./activity-service";
+import { recordChannelReactionCount } from "./analytics-service";
 import { recordCampaignTouch, recordMarketingConsent } from "./marketing-service";
 import { receiveSupportUpdate } from "./inbox/receive";
 import { prisma } from "./prisma";
@@ -936,6 +937,23 @@ export function registerBotHandlers(bot: Bot, botId: string): void {
       }
     } catch (err) {
       console.error("[Channel Activity Error] Failed to process chat_member update:", err);
+    }
+  });
+
+  // 5.5 Handle channel post reaction counts (message_reaction_count)
+  bot.on("message_reaction_count", async (ctx) => {
+    try {
+      const mrc = (ctx.update as any).message_reaction_count;
+      if (!mrc?.chat || mrc.chat.type !== "channel") return;
+      await recordChannelReactionCount({
+        botId,
+        chatId: mrc.chat.id,
+        chatUsername: mrc.chat.username || null,
+        messageId: mrc.message_id,
+        reactions: mrc.reactions || [],
+      });
+    } catch (err) {
+      console.error("[Channel Analytics Error] Failed to process message_reaction_count:", err);
     }
   });
 

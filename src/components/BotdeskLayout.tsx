@@ -18,6 +18,7 @@ export type NavId =
   | "channels"
   | "inbox"
   | "posts"
+  | "statistics"
   | "marketing"
   | "staff"
   | "activity"
@@ -71,6 +72,9 @@ function resolveRouteInfo(pathname: string): { nav: NavId; breadcrumb: string } 
   }
   if (pathname.startsWith("/posts")) {
     return { nav: "posts", breadcrumb: "Channel posts" };
+  }
+  if (pathname.startsWith("/statistics")) {
+    return { nav: "statistics", breadcrumb: "Statistics" };
   }
   if (pathname.startsWith("/marketing")) {
     return { nav: "marketing", breadcrumb: "Marketing Intelligence" };
@@ -261,6 +265,17 @@ export function BotdeskLayout({
           <line x1="16" y1="13" x2="8" y2="13" />
           <line x1="16" y1="17" x2="8" y2="17" />
           <line x1="10" y1="9" x2="8" y2="9" />
+        </svg>
+      ),
+    },
+    {
+      id: "statistics",
+      label: "Statistics",
+      href: "/statistics",
+      icon: (
+        <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 3v18h18" />
+          <path d="m19 9-5 5-4-4-3 3" />
         </svg>
       ),
     },

@@ -39,6 +39,8 @@ model Bot {
   telegramMediaAssets TelegramMediaAsset[]
   supportInboxEnabled Boolean @default(false)
   supportConversations SupportConversation[]
+  memberSnapshots      ChannelMemberSnapshot[]
+  postLinks            ChannelPostLink[]
 
   @@map("bots")
 }
@@ -210,9 +212,13 @@ model BotChannel {
   order          Int      @default(0)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
+  memberCount    Int?
+  memberCountUpdatedAt DateTime?
   posts          ChannelPost[]
   activityEvents ChannelActivityEvent[]
   targetCampaigns MarketingCampaign[]
+  memberSnapshots ChannelMemberSnapshot[]
+  postLinks      ChannelPostLink[]
 
   @@index([botId])
   @@map("bot_channels")
@@ -255,9 +261,18 @@ model ChannelPost {
   buttonMessageId     Int?
   lastError           String?         @db.Text
   sentAt              DateTime?
+  trackClicks         Boolean         @default(true)
+  trackingBaseUrl     String?
+  memberCountAtPublish Int?
+  reactionCounts      Json?
+  reactionsTotal      Int             @default(0)
+  reactionsUpdatedAt  DateTime?
+  viewsCount          Int?
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
   albumItems          PostAlbumItem[]
+  links               ChannelPostLink[]
+  clicks              ChannelPostClick[]
 
   @@index([botId])
   @@index([channelId])
@@ -534,4 +549,58 @@ model SupportMessage {
   @@index([conversationId, id])
   @@index([status, availableAt, id])
   @@map("support_messages")
+}
+
+model ChannelMemberSnapshot {
+  id          String     @id @default(uuid())
+  botId       String
+  bot         Bot        @relation(fields: [botId], references: [id], onDelete: Cascade)
+  channelId   String
+  channel     BotChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  memberCount Int
+  recordedAt  DateTime   @default(now())
+
+  @@index([channelId, recordedAt])
+  @@index([botId, recordedAt])
+  @@map("channel_member_snapshots")
+}
+
+model ChannelPostLink {
+  id                String             @id @default(uuid())
+  shortCode         String             @unique
+  postId            String
+  post              ChannelPost        @relation(fields: [postId], references: [id], onDelete: Cascade)
+  botId             String
+  bot               Bot                @relation(fields: [botId], references: [id], onDelete: Cascade)
+  channelId         String
+  channel           BotChannel         @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  buttonIndex       Int
+  buttonLabel       String
+  targetUrl         String             @db.Text
+  clicksCount       Int                @default(0)
+  uniqueClicksCount Int                @default(0)
+  createdAt         DateTime           @default(now())
+  clicks            ChannelPostClick[]
+
+  @@index([postId])
+  @@index([channelId])
+  @@map("channel_post_links")
+}
+
+model ChannelPostClick {
+  id          String          @id @default(uuid())
+  linkId      String
+  link        ChannelPostLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  postId      String
+  post        ChannelPost     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  botId       String
+  channelId   String
+  visitorHash String
+  isUnique    Boolean         @default(false)
+  clickedAt   DateTime        @default(now())
+
+  @@index([postId, clickedAt])
+  @@index([linkId, visitorHash])
+  @@index([botId, clickedAt])
+  @@map("channel_post_clicks")
 }

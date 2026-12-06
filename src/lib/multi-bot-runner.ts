@@ -165,6 +165,8 @@ export async function startMultiBotRunner(options?: {
             "callback_query",
             "chat_member",
             "my_chat_member",
+            "message_reaction",
+            "message_reaction_count",
           ],
           onStart: async (botInfo) => {
             console.log(

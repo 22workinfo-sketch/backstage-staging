@@ -7,6 +7,7 @@ import {
   publishAlbumButtonsOnly,
 } from "@/lib/post-service";
 import { verifyRequestOrigin } from "@/lib/rate-limit";
+import { extractRequestOrigin } from "@/lib/analytics-service";
 
 export async function POST(
   req: NextRequest,
@@ -46,12 +47,16 @@ export async function POST(
 
     const body = await req.json().catch(() => ({}));
 
+    const trackingBaseUrl = extractRequestOrigin(req);
+
     // If recovering follow-up buttons for a PARTIAL post
     let result;
     if (body.action === "RETRY_BUTTONS" || (post.status === "PARTIAL" && body.action !== "FORCE_NEW")) {
-      result = await publishAlbumButtonsOnly(id, post.botId, session.id);
+      result = await publishAlbumButtonsOnly(id, post.botId, session.id, undefined, trackingBaseUrl);
     } else {
-      result = await publishChannelPost(id, post.botId, session.id);
+      result = await publishChannelPost(id, post.botId, session.id, undefined, {
+        trackingBaseUrl,
+      });
     }
 
     if (!result.success) {

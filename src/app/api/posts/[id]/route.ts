@@ -13,6 +13,7 @@ import {
   validateFutureSchedule,
 } from "@/lib/schedule-utils";
 import { verifyRequestOrigin } from "@/lib/rate-limit";
+import { extractRequestOrigin } from "@/lib/analytics-service";
 
 export async function GET(
   req: NextRequest,
@@ -162,6 +163,9 @@ export async function PUT(
         body.telegramVideoHeight !== undefined
           ? (body.telegramVideoHeight ? Number(body.telegramVideoHeight) : null)
           : existing.telegramVideoHeight,
+      trackClicks:
+        body.trackClicks !== undefined ? Boolean(body.trackClicks) : undefined,
+      trackingBaseUrl: extractRequestOrigin(req) ?? undefined,
     };
 
     if (body.status === "SCHEDULED" || body.action === "SCHEDULE") {

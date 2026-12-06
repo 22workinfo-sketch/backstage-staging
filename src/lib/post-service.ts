@@ -9,6 +9,7 @@ import {
   validateAndParseZonedDateTime,
   validateFutureSchedule,
 } from "./schedule-utils";
+import { prepareTrackedPostButtons } from "./analytics-service";
 
 export interface InlineUrlButton {
   label: string;
@@ -54,6 +55,8 @@ export interface CreatePostInput {
   status?: string;
   scheduledAt?: Date | string | null;
   scheduledTimezone?: string | null;
+  trackClicks?: boolean;
+  trackingBaseUrl?: string | null;
 }
 
 export interface UpdatePostInput {
@@ -82,6 +85,8 @@ export interface UpdatePostInput {
   status?: string;
   scheduledAt?: Date | string | null;
   scheduledTimezone?: string | null;
+  trackClicks?: boolean;
+  trackingBaseUrl?: string | null;
 }
 
 export interface SchedulePostInput {
@@ -91,6 +96,7 @@ export interface SchedulePostInput {
   timeStr: string;
   timeZone: string;
   adminUserId?: string;
+  trackingBaseUrl?: string | null;
 }
 
 export interface ChannelPermissionResult {
@@ -922,6 +928,8 @@ export async function createDraftPost(
       disableNotification: validatedOptions.disableNotification,
       hasSpoiler: validatedOptions.hasSpoiler,
       sendAsDocument: validatedOptions.sendAsDocument,
+      trackClicks: input.trackClicks !== false,
+      trackingBaseUrl: input.trackingBaseUrl ?? null,
       status: input.status === "SCHEDULED" && input.scheduledAt ? "SCHEDULED" : "DRAFT",
       scheduledAt: input.status === "SCHEDULED" && input.scheduledAt ? new Date(input.scheduledAt) : null,
       scheduledTimezone: input.status === "SCHEDULED" ? input.scheduledTimezone || "UTC" : null,
@@ -1174,6 +1182,10 @@ export async function updateDraftPost(
       disableNotification: validatedOptions.disableNotification,
       hasSpoiler: validatedOptions.hasSpoiler,
       sendAsDocument: validatedOptions.sendAsDocument,
+      trackClicks:
+        input.trackClicks !== undefined ? Boolean(input.trackClicks) : existing.trackClicks,
+      trackingBaseUrl:
+        input.trackingBaseUrl !== undefined ? input.trackingBaseUrl : existing.trackingBaseUrl,
       status:
         input.status === "SCHEDULED" && input.scheduledAt
           ? "SCHEDULED"
@@ -1357,7 +1369,7 @@ export async function publishChannelPost(
   botId: string,
   adminUserId?: string,
   customApi?: any,
-  options?: { isWorkerClaimed?: boolean }
+  options?: { isWorkerClaimed?: boolean; trackingBaseUrl?: string | null }
 ): Promise<PublishResult> {
   // 1. Concurrency Guard: Atomically claim the post for publishing
   if (!options?.isWorkerClaimed) {
@@ -1422,13 +1434,22 @@ export async function publishChannelPost(
     }
   }
 
-  // 4. Build inline keyboard
+  // 4. Build inline keyboard (wrapping HTTPS URLs in tracked click redirects when enabled)
+  const effectiveTrackingBaseUrl = options?.trackingBaseUrl ?? post.trackingBaseUrl;
   let replyMarkup: InlineKeyboard | undefined = undefined;
   if (post.buttonsConfig && Array.isArray(post.buttonsConfig)) {
-    const rawButtons = post.buttonsConfig as any[];
+    const rawButtons = (post.buttonsConfig as any[]).filter((b) => b?.label && b?.url);
     if (rawButtons.length > 0) {
+      const resolvedButtons = await prepareTrackedPostButtons({
+        postId: post.id,
+        botId: post.botId,
+        channelId: post.channelId,
+        buttons: rawButtons,
+        trackClicks: post.trackClicks,
+        trackingBaseUrl: effectiveTrackingBaseUrl,
+      });
       replyMarkup = new InlineKeyboard();
-      for (const b of rawButtons) {
+      for (const b of resolvedButtons) {
         if (b.label && b.url) {
           replyMarkup.url(b.label, b.url).row();
         }
@@ -1437,6 +1458,23 @@ export async function publishChannelPost(
   }
 
   const targetChatId = post.channel.telegramChatId;
+  let memberCountAtPublish: number | null = post.channel.memberCount ?? null;
+  if (typeof api.getChatMemberCount === "function") {
+    try {
+      const liveCount = await api.getChatMemberCount(targetChatId);
+      if (typeof liveCount === "number" && Number.isFinite(liveCount)) {
+        memberCountAtPublish = liveCount;
+        await prisma.botChannel
+          .update({
+            where: { id: post.channelId },
+            data: { memberCount: liveCount, memberCountUpdatedAt: new Date() },
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Non-blocking fallback to cached memberCount
+    }
+  }
   let sentMessageId: number | undefined;
   let albumMessageIds: number[] | undefined;
   let buttonMessageId: number | undefined;
@@ -1588,6 +1626,8 @@ export async function publishChannelPost(
             albumMessageIds: albumMessageIds as any,
             buttonMessageId: null,
             sentAt: new Date(),
+            memberCountAtPublish,
+            ...(effectiveTrackingBaseUrl && !post.trackingBaseUrl ? { trackingBaseUrl: effectiveTrackingBaseUrl } : {}),
             claimWorkerId: null,
             claimLeaseExpiresAt: null,
             lastError: `Album published (${albumMessageIds.length} items, Primary Msg #${sentMessageId}), but follow-up buttons failed: ${buttonDispatchError}`,
@@ -1698,6 +1738,8 @@ export async function publishChannelPost(
         albumMessageIds: albumMessageIds ? (albumMessageIds as any) : undefined,
         buttonMessageId: buttonMessageId || null,
         sentAt: new Date(),
+        memberCountAtPublish,
+        ...(effectiveTrackingBaseUrl && !post.trackingBaseUrl ? { trackingBaseUrl: effectiveTrackingBaseUrl } : {}),
         claimWorkerId: null,
         claimLeaseExpiresAt: null,
         lastError: null,
@@ -1801,7 +1843,8 @@ export async function publishAlbumButtonsOnly(
   postId: string,
   botId: string,
   adminUserId?: string,
-  customApi?: any
+  customApi?: any,
+  trackingBaseUrl?: string | null
 ): Promise<PublishResult> {
   const post = await prisma.channelPost.findUnique({
     where: { id: postId },
@@ -1824,10 +1867,18 @@ export async function publishAlbumButtonsOnly(
 
   let replyMarkup: InlineKeyboard | undefined = undefined;
   if (post.buttonsConfig && Array.isArray(post.buttonsConfig)) {
-    const rawButtons = post.buttonsConfig as any[];
+    const rawButtons = (post.buttonsConfig as any[]).filter((b) => b?.label && b?.url);
     if (rawButtons.length > 0) {
+      const resolvedButtons = await prepareTrackedPostButtons({
+        postId: post.id,
+        botId: post.botId,
+        channelId: post.channelId,
+        buttons: rawButtons,
+        trackClicks: post.trackClicks,
+        trackingBaseUrl: trackingBaseUrl ?? post.trackingBaseUrl,
+      });
       replyMarkup = new InlineKeyboard();
-      for (const b of rawButtons) {
+      for (const b of resolvedButtons) {
         if (b.label && b.url) {
           replyMarkup.url(b.label, b.url).row();
         }
@@ -1880,7 +1931,7 @@ export async function publishAlbumButtonsOnly(
  * Schedules an existing post draft for publication at a future date and time.
  */
 export async function schedulePost(options: SchedulePostInput) {
-  const { postId, botId, dateStr, timeStr, timeZone, adminUserId } = options;
+  const { postId, botId, dateStr, timeStr, timeZone, adminUserId, trackingBaseUrl } = options;
 
   const post = await prisma.channelPost.findUnique({
     where: { id: postId },
@@ -1921,6 +1972,7 @@ export async function schedulePost(options: SchedulePostInput) {
       scheduledAt: parsed.utcDate,
       scheduledTimezone: parsed.timeZone,
       scheduledByUserId: adminUserId || null,
+      ...(trackingBaseUrl ? { trackingBaseUrl } : {}),
       claimLeaseExpiresAt: null,
       claimWorkerId: null,
       retryCount: 0,

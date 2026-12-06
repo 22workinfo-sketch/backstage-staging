@@ -12,6 +12,7 @@ import {
 } from "@/lib/schedule-utils";
 import { runSchedulerCycle } from "@/worker/scheduler-worker";
 import { verifyRequestOrigin } from "@/lib/rate-limit";
+import { extractRequestOrigin } from "@/lib/analytics-service";
 
 export async function GET(
   req: NextRequest,
@@ -106,6 +107,8 @@ export async function POST(
       telegramDuration: body.telegramDuration ? Number(body.telegramDuration) : null,
       telegramVideoWidth: body.telegramVideoWidth ? Number(body.telegramVideoWidth) : null,
       telegramVideoHeight: body.telegramVideoHeight ? Number(body.telegramVideoHeight) : null,
+      trackClicks: body.trackClicks !== undefined ? Boolean(body.trackClicks) : true,
+      trackingBaseUrl: extractRequestOrigin(req),
     };
 
     if (body.status === "SCHEDULED" || body.action === "SCHEDULE") {

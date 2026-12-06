@@ -3,6 +3,7 @@ import { getAdminSession, enforcePasswordChangeStatus } from "@/lib/auth";
 import { canUserPublish, hasBotAccess } from "@/lib/permissions";
 import { getPostById, schedulePost } from "@/lib/post-service";
 import { verifyRequestOrigin } from "@/lib/rate-limit";
+import { extractRequestOrigin } from "@/lib/analytics-service";
 
 /**
  * POST /api/posts/[id]/schedule
@@ -74,6 +75,7 @@ export async function POST(
       timeStr,
       timeZone,
       adminUserId: session.id,
+      trackingBaseUrl: extractRequestOrigin(req),
     });
 
     return NextResponse.json({
