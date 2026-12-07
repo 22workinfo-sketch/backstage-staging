@@ -35,6 +35,7 @@ export function SupportInbox({ initialBots, role, userId }: { initialBots: Bot[]
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [soundEnabled, setSoundEnabled] = useState(() => {
     if (typeof window === "undefined") return true;
@@ -129,6 +130,36 @@ export function SupportInbox({ initialBots, role, userId }: { initialBots: Bot[]
     } catch (err) { setError(err instanceof Error ? err.message : "Could not change inbox mode."); }
     finally { setBusy(false); }
   }
+
+  async function exportUsernamesXlsx() {
+    if (!bot || exporting) return;
+    setExporting(true);
+    setError("");
+    try {
+      const exportParams = new URLSearchParams({ filter, q });
+      const res = await fetch(`${url}/export?${exportParams.toString()}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.error || "Failed to export Excel file.");
+      }
+      const blob = await res.blob();
+      const disposition = res.headers.get("content-disposition") || "";
+      const match = disposition.match(/filename="([^"]+)"/i);
+      const filename = match?.[1] || `telegram-usernames-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to export Excel file.");
+    } finally {
+      setExporting(false);
+    }
+  }
   return <section className="inbox-app" aria-label="Telegram support inbox">
     <div className="inbox-titlebar">
       <div className="inbox-title-left">
@@ -188,8 +219,23 @@ export function SupportInbox({ initialBots, role, userId }: { initialBots: Bot[]
     </div> : <div className={"inbox-panes" + (selected ? " has-thread" : "")}>
       <aside className="inbox-list" aria-label="Conversations">
         <div className="inbox-list-tools">
-          <div className="inbox-list-title"><h2>Conversations</h2>{role === "SUPER_ADMIN" &&
-            <button className="inbox-quiet" disabled={busy} onClick={() => setMode(false)} title="Turn off support mode for this bot">Turn off inbox</button>}</div>
+          <div className="inbox-list-title">
+            <h2>Conversations</h2>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="inbox-quiet"
+                disabled={busy || exporting}
+                onClick={exportUsernamesXlsx}
+                title="Download Telegram usernames & customer list as Excel (.xlsx)"
+              >
+                {exporting ? "Exporting…" : "📥 Export .xlsx"}
+              </button>
+              {role === "SUPER_ADMIN" && (
+                <button className="inbox-quiet" disabled={busy} onClick={() => setMode(false)} title="Turn off support mode for this bot">Turn off inbox</button>
+              )}
+            </div>
+          </div>
           <input type="search" placeholder="Search name, @username, or ID" aria-label="Search conversations" value={q}
             onChange={e => { setQ(e.target.value); setPage(0); }} />
           <LayoutGroup id="inbox-filters">

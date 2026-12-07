@@ -90,6 +90,28 @@ export async function getThreadEtag(user: AdminSession, botId: string, threadId:
   }
 }
 
+function buildThreadsWhere(
+  user: AdminSession,
+  botId: string,
+  filter: string | null,
+  search?: string
+): Prisma.SupportConversationWhereInput {
+  return {
+    botId,
+    ...(filter === "everything" ? {} : { resolved: filter === "resolved" }),
+    ...(filter === "mine" ? { ownerId: user.id } : {}),
+    ...(search
+      ? {
+          OR: [
+            { name: { contains: search, mode: "insensitive" } },
+            { username: { contains: search.replace(/^@/, ""), mode: "insensitive" } },
+            { chatId: { contains: search } },
+          ],
+        }
+      : {}),
+  };
+}
+
 export async function listThreads(user: AdminSession, botId: string, query: URLSearchParams) {
   await requireInboxBot(user, botId);
   const filter = query.get("filter");
@@ -97,15 +119,7 @@ export async function listThreads(user: AdminSession, botId: string, query: URLS
   const page = Number(query.get("page") || "0");
   if (!Number.isSafeInteger(page) || page < 0 || page > 100000) throw new InboxError(400, "Invalid page.");
   const rows = await prisma.supportConversation.findMany({
-    where: {
-      botId, resolved: filter === "resolved",
-      ...(filter === "mine" ? { ownerId: user.id } : {}),
-      ...(search ? { OR: [
-        { name: { contains: search, mode: "insensitive" } },
-        { username: { contains: search.replace(/^@/, ""), mode: "insensitive" } },
-        { chatId: { contains: search } },
-      ] } : {}),
-    },
+    where: buildThreadsWhere(user, botId, filter, search),
     orderBy: [{ lastActivityAt: "desc" }, { id: "asc" }], skip: page * PAGE_SIZE, take: PAGE_SIZE + 1,
     select: { id: true, chatId: true, name: true, username: true, lastActivityAt: true, owner,
       messages: { orderBy: { id: "desc" }, take: 1, select: { id: true, body: true, attachmentName: true, status: true } } },
@@ -116,6 +130,53 @@ export async function listThreads(user: AdminSession, botId: string, query: URLS
     lastMessageId: messages[0]?.id ? messages[0].id.toString() : null,
     lastMessageStatus: messages[0]?.status || null,
   })), hasMore: rows.length > PAGE_SIZE };
+}
+
+export async function exportInboxThreadsForExcel(
+  user: AdminSession,
+  botId: string,
+  query: URLSearchParams
+) {
+  await requireInboxBot(user, botId);
+  const bot = await prisma.bot.findUnique({
+    where: { id: botId },
+    select: { name: true, username: true },
+  });
+  const filter = query.get("filter");
+  const search = query.get("q")?.trim().slice(0, 120);
+  const rows = await prisma.supportConversation.findMany({
+    where: buildThreadsWhere(user, botId, filter, search),
+    orderBy: [{ lastActivityAt: "desc" }, { id: "asc" }],
+    take: 5000,
+    select: {
+      id: true,
+      chatId: true,
+      name: true,
+      username: true,
+      resolved: true,
+      lastActivityAt: true,
+      owner,
+      messages: {
+        orderBy: { id: "desc" },
+        take: 1,
+        select: { body: true, attachmentName: true },
+      },
+    },
+  });
+
+  return {
+    botName: bot?.name || "support-inbox",
+    botUsername: bot?.username || "",
+    rows: rows.map(({ messages, ...item }) => ({
+      name: item.name,
+      username: item.username ? `@${item.username}` : "",
+      chatId: item.chatId,
+      status: item.resolved ? "Resolved" : "Open",
+      ownerEmail: item.owner?.email || "",
+      preview: (messages[0]?.body || messages[0]?.attachmentName || "").slice(0, 200),
+      lastActivityAt: item.lastActivityAt.toISOString(),
+    })),
+  };
 }
 
 export async function readThread(user: AdminSession, botId: string, threadId: string, before: string | null) {
