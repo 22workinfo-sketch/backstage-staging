@@ -1681,8 +1681,8 @@ export function BotdeskPostsPage({
       </div>
 
       {/* Target Selector & Bot Permission Bar */}
-      <div className="p-5 sm:p-6 rounded-2xl border border-slate-800/80 bg-[#0f1420] shadow-xl space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="p-4 sm:p-5 rounded-2xl border border-white/[0.08] bg-gradient-to-b from-[#121826]/95 to-[#0c111b]/95 backdrop-blur-md shadow-xl space-y-3.5 transition-all duration-200">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
             <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
               <span>🤖 Publishing Bot</span>
@@ -2556,62 +2556,88 @@ export function BotdeskPostsPage({
             </div>
 
             {/* Telegram Delivery Options */}
-            <div className="p-4 sm:p-5 rounded-xl border border-slate-800/80 bg-[#0b0f19] space-y-3">
+            <div className="p-4 sm:p-5 rounded-2xl border border-white/[0.07] bg-[#0b0f19]/90 space-y-3">
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Telegram Delivery Options
               </label>
-              <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {/* Silent notification */}
-                <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-800 bg-[#0d121c] cursor-pointer hover:border-slate-700 hover:bg-[#0f1522] transition">
-                  <input
-                    type="checkbox"
-                    checked={disableNotification}
-                    onChange={(e) => setDisableNotification(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-700 text-[#38bdf8] focus:ring-0"
-                  />
-                  <div>
+                <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-white/[0.07] bg-[#0d121c] cursor-pointer hover:border-sky-500/30 hover:bg-[#101726] transition-all duration-200">
+                  <div className="min-w-0">
                     <span className="font-semibold text-xs text-white flex items-center gap-1.5">
                       <span>🔕</span>
-                      <span>Send Silently (disable_notification)</span>
+                      <span>Send Silently</span>
                     </span>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Subscribers receive the post without notification sound or vibration.
+                    <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                      No notification sound or vibration
                     </p>
                   </div>
+                  <span className="relative inline-flex items-center shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={disableNotification}
+                      onChange={(e) => setDisableNotification(e.target.checked)}
+                      className="sr-only"
+                    />
+                    <span
+                      className={`w-10 h-5.5 rounded-full transition-colors duration-200 flex items-center p-0.5 ${
+                        disableNotification ? "bg-sky-500" : "bg-slate-700"
+                      }`}
+                    >
+                      <span
+                        className={`w-4.5 h-4.5 rounded-full bg-white shadow transition-transform duration-200 ${
+                          disableNotification ? "translate-x-4" : "translate-x-0"
+                        }`}
+                      />
+                    </span>
+                  </span>
                 </label>
 
                 {/* Media spoiler */}
                 <label
-                  className={`flex items-start gap-3 p-3 rounded-xl border border-slate-800 bg-[#0d121c] transition ${
+                  className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border border-white/[0.07] bg-[#0d121c] transition-all duration-200 ${
                     isSpoilerDisabled
                       ? "opacity-50 cursor-not-allowed"
-                      : "cursor-pointer hover:border-slate-700 hover:bg-[#0f1522]"
+                      : "cursor-pointer hover:border-sky-500/30 hover:bg-[#101726]"
                   }`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={effectiveHasSpoiler}
-                    disabled={isSpoilerDisabled}
-                    onChange={(e) => setHasSpoiler(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-700 text-[#38bdf8] focus:ring-0"
-                  />
-                  <div>
+                  <div className="min-w-0">
                     <span className="font-semibold text-xs text-white flex items-center gap-1.5">
                       <span>🙈</span>
-                      <span>Hide Media with Spoiler (has_spoiler)</span>
+                      <span>Spoiler Blur</span>
                     </span>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
+                    <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
                       {postType === "TEXT"
-                        ? "Telegram does not support spoiler animation on text-only messages."
+                        ? "Not available on text-only posts"
                         : postType === "ALBUM"
-                        ? "For albums, spoiler blur is configured per slide in the album list above."
+                        ? "Configured per slide above"
                         : postType === "TELEGRAM_VIDEO" && telegramReuseMethod === "FORWARD_MESSAGE"
-                        ? "Telegram does not support spoiler blur when forwarding existing messages."
+                        ? "Unavailable in forward mode"
                         : effectiveSendAsDocument
-                        ? "Telegram does not support spoiler animation when sending files as documents."
-                        : "Blurs photo/video until channel subscribers tap to reveal."}
+                        ? "Unavailable for document files"
+                        : "Blur photo/video until tapped"}
                     </p>
                   </div>
+                  <span className="relative inline-flex items-center shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={effectiveHasSpoiler}
+                      disabled={isSpoilerDisabled}
+                      onChange={(e) => setHasSpoiler(e.target.checked)}
+                      className="sr-only"
+                    />
+                    <span
+                      className={`w-10 h-5.5 rounded-full transition-colors duration-200 flex items-center p-0.5 ${
+                        effectiveHasSpoiler ? "bg-sky-500" : "bg-slate-700"
+                      }`}
+                    >
+                      <span
+                        className={`w-4.5 h-4.5 rounded-full bg-white shadow transition-transform duration-200 ${
+                          effectiveHasSpoiler ? "translate-x-4" : "translate-x-0"
+                        }`}
+                      />
+                    </span>
+                  </span>
                 </label>
               </div>
             </div>
@@ -2697,15 +2723,28 @@ export function BotdeskPostsPage({
                       </button>
                     </div>
                   ))}
-                  <label className="flex items-center gap-2 pt-1 text-[11px] text-slate-300 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={trackClicks}
-                      onChange={(e) => setTrackClicks(e.target.checked)}
-                      className="rounded border-slate-700 text-[#38bdf8] focus:ring-0"
-                    />
+                  <label className="flex items-center justify-between gap-3 pt-2 text-[11px] text-slate-300 cursor-pointer select-none">
                     <span>
                       Track button clicks & CTR (wraps HTTPS URLs with <code className="text-[#38bdf8]">/r/…</code> redirect analytics)
+                    </span>
+                    <span className="relative inline-flex items-center shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={trackClicks}
+                        onChange={(e) => setTrackClicks(e.target.checked)}
+                        className="sr-only"
+                      />
+                      <span
+                        className={`w-9 h-5 rounded-full transition-colors duration-200 flex items-center p-0.5 ${
+                          trackClicks ? "bg-sky-500" : "bg-slate-700"
+                        }`}
+                      >
+                        <span
+                          className={`w-4 h-4 rounded-full bg-white shadow transition-transform duration-200 ${
+                            trackClicks ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </span>
                     </span>
                   </label>
                 </div>
@@ -2950,9 +2989,9 @@ export function BotdeskPostsPage({
           </div>
         </div>
 
-        {/* Right Column: Telegram Live Preview Simulator */}
-        <div className="lg:col-span-5 space-y-4">
-          <div className="p-5 sm:p-6 rounded-2xl border border-slate-800/80 bg-[#0f1420] shadow-xl space-y-4">
+        {/* Right Column: Telegram Live Preview Simulator (Sticky) */}
+        <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-6 self-start">
+          <div className="p-5 sm:p-6 rounded-2xl border border-white/[0.08] bg-gradient-to-b from-[#121826]/95 to-[#0c111b]/95 backdrop-blur-md shadow-xl space-y-4 transition-all duration-200">
             <div className="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-800/60">
               <span className="text-xs font-bold uppercase tracking-wider text-[#38bdf8] flex items-center gap-1.5">
                 <span>📱 Telegram Live Preview</span>
@@ -2990,7 +3029,7 @@ export function BotdeskPostsPage({
             </div>
 
             {/* Telegram Channel Message Bubble Simulation */}
-            <div className="bg-[#17212b] border border-[#232e3c] rounded-2xl p-4 shadow-xl text-slate-100 space-y-3">
+            <div className="bg-gradient-to-br from-[#18232f] via-[#151e28] to-[#111923] border border-white/[0.08] rounded-2xl p-4 shadow-2xl text-slate-100 space-y-3 transition-all duration-200">
               {/* Channel Header */}
               <div className="flex items-center gap-2.5 border-b border-white/10 pb-2.5">
                 <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#0284c7] to-[#38bdf8] text-slate-950 font-bold flex items-center justify-center text-sm shadow-md flex-shrink-0">
