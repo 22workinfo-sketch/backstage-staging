@@ -5,6 +5,7 @@ import ExcelJS from "exceljs";
 import { prisma } from "../src/lib/prisma";
 import { COOKIE_NAME, createSessionToken, hashPassword } from "../src/lib/auth";
 import { GET as exportInboxGet } from "../src/app/api/inbox/[botId]/export/route";
+import { listInboxBots } from "../src/lib/inbox/access";
 
 describe("Support Inbox Telegram Username XLSX Export", () => {
   let botId: string;
@@ -162,5 +163,42 @@ describe("Support Inbox Telegram Username XLSX Export", () => {
     await filteredWb.xlsx.load(await filteredRes.arrayBuffer());
     const filteredSheet = filteredWb.getWorksheet("Telegram Usernames");
     expect(filteredSheet!.rowCount).toBe(2); // 1 header + 1 match
+  });
+
+  it("prioritizes Myan Service Support as the first default bot in Support Inbox", async () => {
+    const suffix = randomUUID().slice(0, 8);
+    const [goodWin, myanService] = await Promise.all([
+      prisma.bot.create({
+        data: {
+          name: "Good Win Support",
+          username: `goodwin_${suffix}`,
+          isActive: true,
+          supportInboxEnabled: true,
+        },
+      }),
+      prisma.bot.create({
+        data: {
+          name: "Myan Service Support",
+          username: `myansvc_${suffix}`,
+          isActive: true,
+          supportInboxEnabled: true,
+        },
+      }),
+    ]);
+
+    try {
+      const bots = await listInboxBots({
+        id: adminId,
+        email: adminEmail,
+        role: "SUPER_ADMIN",
+        tokenVersion: 1,
+      });
+      const myanIdx = bots.findIndex((b) => b.id === myanService.id);
+      const goodWinIdx = bots.findIndex((b) => b.id === goodWin.id);
+      expect(myanIdx).toBe(0);
+      expect(myanIdx).toBeLessThan(goodWinIdx);
+    } finally {
+      await prisma.bot.deleteMany({ where: { id: { in: [goodWin.id, myanService.id] } } });
+    }
   });
 });

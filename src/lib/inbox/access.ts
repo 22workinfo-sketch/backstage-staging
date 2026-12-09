@@ -22,9 +22,29 @@ export async function requireInboxBot(user: AdminSession, botId: string) {
   if (!bot) throw new InboxError(404, "Inbox unavailable.");
 }
 
-export function listInboxBots(user: AdminSession) {
-  return prisma.bot.findMany({
-    where: inboxBotScope(user), select: { id: true, name: true, username: true, supportInboxEnabled: true },
+const PREFERRED_DEFAULT_INBOX_BOT = "myan service support";
+
+function isPreferredInboxBot(name: string): boolean {
+  const normalized = name.trim().toLowerCase();
+  return (
+    normalized === PREFERRED_DEFAULT_INBOX_BOT ||
+    normalized.includes(PREFERRED_DEFAULT_INBOX_BOT)
+  );
+}
+
+export async function listInboxBots(user: AdminSession) {
+  const bots = await prisma.bot.findMany({
+    where: inboxBotScope(user),
+    select: { id: true, name: true, username: true, supportInboxEnabled: true },
     orderBy: { name: "asc" },
+  });
+  return bots.sort((a, b) => {
+    const aPref = isPreferredInboxBot(a.name) ? 0 : 1;
+    const bPref = isPreferredInboxBot(b.name) ? 0 : 1;
+    if (aPref !== bPref) return aPref - bPref;
+    const aEnabled = a.supportInboxEnabled ? 0 : 1;
+    const bEnabled = b.supportInboxEnabled ? 0 : 1;
+    if (aEnabled !== bEnabled) return aEnabled - bEnabled;
+    return a.name.localeCompare(b.name);
   });
 }

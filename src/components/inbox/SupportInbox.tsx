@@ -26,9 +26,23 @@ type ThreadItem = {
 };
 type ThreadList = { items: ThreadItem[]; hasMore: boolean };
 
+function pickDefaultInboxBotId(bots: Bot[]): string {
+  const preferredEnabled = bots.find(
+    b => b.supportInboxEnabled && b.name.trim().toLowerCase().includes("myan service support")
+  );
+  if (preferredEnabled) return preferredEnabled.id;
+
+  const preferredAny = bots.find(b =>
+    b.name.trim().toLowerCase().includes("myan service support")
+  );
+  if (preferredAny) return preferredAny.id;
+
+  return bots.find(b => b.supportInboxEnabled)?.id || bots[0]?.id || "";
+}
+
 export function SupportInbox({ initialBots, role, userId }: { initialBots: Bot[]; role: string; userId: string }) {
   const [bots, setBots] = useState(initialBots);
-  const [botId, setBotId] = useState(initialBots.find(b => b.supportInboxEnabled)?.id || initialBots[0]?.id || "");
+  const [botId, setBotId] = useState(() => pickDefaultInboxBotId(initialBots));
   const [selected, setSelected] = useState("");
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
