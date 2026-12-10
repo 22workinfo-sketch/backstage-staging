@@ -365,7 +365,6 @@ export async function syncChannelMemberCounts(
   const channels = await prisma.botChannel.findMany({
     where: {
       botId: { in: botIds },
-      isEnabled: true,
       ...(channelId && channelId !== "all" ? { id: channelId } : {}),
     },
     include: {
@@ -420,7 +419,10 @@ export async function syncChannelMemberCounts(
     }
 
     try {
-      const count = await api.getChatMemberCount(ch.telegramChatId);
+      const normalizedChatId = /^100\d{9,17}$/.test(ch.telegramChatId.trim())
+        ? `-${ch.telegramChatId.trim()}`
+        : ch.telegramChatId.trim();
+      const count = await api.getChatMemberCount(normalizedChatId);
       const now = new Date();
 
       await prisma.botChannel.update({
@@ -594,9 +596,13 @@ export async function getSystemStatisticsReport(filter: AnalyticsFilter) {
         ...(cutoff ? { createdAt: { gte: cutoff } } : {}),
       },
       select: {
+        botId: true,
         channelId: true,
+        telegramChatId: true,
+        channelTitle: true,
         eventType: true,
         createdAt: true,
+        bot: { select: { name: true } },
       },
     }),
     prisma.channelMemberSnapshot.findMany({
@@ -694,15 +700,64 @@ export async function getSystemStatisticsReport(filter: AnalyticsFilter) {
     postDaily[key] = { date: key, published: 0, failed: 0, clicks: 0 };
   }
 
+  const channelIdByBotAndChat = new Map<string, string>();
+  const channelIdByBotAndTitle = new Map<string, string>();
+  for (const ch of channels) {
+    channelIdByBotAndChat.set(`${ch.botId}:${ch.telegramChatId.trim().toLowerCase()}`, ch.id);
+    if (/^100\d{9,17}$/.test(ch.telegramChatId.trim())) {
+      channelIdByBotAndChat.set(`${ch.botId}:-${ch.telegramChatId.trim()}`, ch.id);
+    }
+    channelIdByBotAndTitle.set(`${ch.botId}:${ch.name.trim().toLowerCase()}`, ch.id);
+  }
+
+  const discoveredChannels = new Map<
+    string,
+    {
+      channelId: string;
+      channelName: string;
+      telegramChatId: string;
+      botId: string;
+      botName: string;
+      joined: number;
+      left: number;
+    }
+  >();
+
   for (const evt of activityEvents) {
     if (evt.eventType === "JOINED") observedJoins += 1;
     if (evt.eventType === "LEFT") observedLeaves += 1;
-    if (evt.channelId) {
-      const curr = joinsByChannel.get(evt.channelId) || { joined: 0, left: 0 };
+
+    const matchedChannelId =
+      evt.channelId ||
+      channelIdByBotAndChat.get(`${evt.botId}:${(evt.telegramChatId || "").trim().toLowerCase()}`) ||
+      (evt.channelTitle
+        ? channelIdByBotAndTitle.get(`${evt.botId}:${evt.channelTitle.trim().toLowerCase()}`)
+        : undefined);
+
+    if (matchedChannelId) {
+      const curr = joinsByChannel.get(matchedChannelId) || { joined: 0, left: 0 };
       if (evt.eventType === "JOINED") curr.joined += 1;
       if (evt.eventType === "LEFT") curr.left += 1;
-      joinsByChannel.set(evt.channelId, curr);
+      joinsByChannel.set(matchedChannelId, curr);
+    } else if (!channelScope && evt.telegramChatId) {
+      const discKey = `discovered:${evt.botId}:${evt.telegramChatId}`;
+      const existing = discoveredChannels.get(discKey) || {
+        channelId: discKey,
+        channelName: evt.channelTitle || evt.telegramChatId,
+        telegramChatId: evt.telegramChatId,
+        botId: evt.botId,
+        botName: evt.bot?.name || "Bot",
+        joined: 0,
+        left: 0,
+      };
+      if (evt.channelTitle && existing.channelName === existing.telegramChatId) {
+        existing.channelName = evt.channelTitle;
+      }
+      if (evt.eventType === "JOINED") existing.joined += 1;
+      if (evt.eventType === "LEFT") existing.left += 1;
+      discoveredChannels.set(discKey, existing);
     }
+
     const dayKey = evt.createdAt.toISOString().split("T")[0];
     if (memberDaily[dayKey]) {
       if (evt.eventType === "JOINED") memberDaily[dayKey].joins += 1;
@@ -846,7 +901,7 @@ export async function getSystemStatisticsReport(filter: AnalyticsFilter) {
     };
   });
 
-  const byChannel = channels.map((ch) => {
+  const configuredByChannel = channels.map((ch) => {
     const s = perChannelStats.get(ch.id) || {
       published: 0,
       failed: 0,
@@ -888,6 +943,40 @@ export async function getSystemStatisticsReport(filter: AnalyticsFilter) {
       avgCtr:
         s.ctrDenom > 0 ? Number(((s.ctrNumer / s.ctrDenom) * 100).toFixed(2)) : null,
     };
+  });
+
+  const discoveredByChannel = Array.from(discoveredChannels.values()).map((d) => ({
+    channelId: d.channelId,
+    channelName: d.channelName,
+    telegramChatId: d.telegramChatId,
+    botId: d.botId,
+    botName: d.botName,
+    isEnabled: true,
+    totalPosts: 0,
+    published: 0,
+    failed: 0,
+    scheduled: 0,
+    successRate: 0,
+    failRate: 0,
+    memberCount: null as number | null,
+    memberCountUpdatedAt: null as string | null,
+    joined: d.joined,
+    left: d.left,
+    netDelta: d.joined - d.left,
+    totalClicks: 0,
+    uniqueClicks: 0,
+    totalReactions: 0,
+    avgCtr: null as number | null,
+  }));
+
+  const byChannel = [...configuredByChannel, ...discoveredByChannel].sort((a, b) => {
+    const aMembers = a.memberCount ?? -1;
+    const bMembers = b.memberCount ?? -1;
+    if (aMembers !== bMembers) return bMembers - aMembers;
+    const aActivity = a.joined + a.left;
+    const bActivity = b.joined + b.left;
+    if (aActivity !== bActivity) return bActivity - aActivity;
+    return a.channelName.localeCompare(b.channelName);
   });
 
   const totalCurrentMembers = channels.reduce(

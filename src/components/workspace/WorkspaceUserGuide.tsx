@@ -283,12 +283,12 @@ const GUIDE_SECTIONS: ModuleGuideSection[] = [
         effectEn: "Queries Telegram API for each channel and records a fresh member snapshot.",
       },
       {
-        button: "Overview / Posting / Members / Engagement Tabs",
+        button: "Channel Members & Activity / Posting / Clicks Tabs",
         badgeColor: "slate",
-        purposeMm: "ကဏ္ဍအလိုက် အစီရင်ခံစာ ခွဲကြည့်ရန်။",
-        effectMm: "Success/Fail Error Log ဇယား၊ Member Join/Leave Chart နှင့် Post တစ်ခုချင်းစီ၏ Clicks/Reactions ဇယားများသို့ ပြောင်းပေးသည်။",
-        purposeEn: "Switch between analytics report views.",
-        effectEn: "Displays detailed charts, error logs, member growth, or per-post engagement metrics.",
+        purposeMm: "Channel Member အရေအတွက် + Join/Leave Activity၊ Post အောင်မြင်နှုန်း နှင့် Click/Reaction များကို ကဏ္ဍအလိုက် ကြည့်ရန်။",
+        effectMm: "Channel တစ်ခုချင်းစီ၏ Live Member စာရင်းနှင့် Recent Member Activity (Joined/Left) ကို တစ်နေရာတည်းတွင် ရှင်းလင်းစွာ ပြပေးသည်။",
+        purposeEn: "Switch between Channel Members & Activity, Posting Reports, and Post Clicks.",
+        effectEn: "Shows live subscriber counts and real-time join/leave activity in one unified view.",
       },
       {
         button: "Edit Views (✏️)",
