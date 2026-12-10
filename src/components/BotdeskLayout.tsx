@@ -564,6 +564,16 @@ export function BotdeskLayout({
               <div className="flex items-center gap-3">
                 {role !== "SUPPORT_AGENT" && (
                   <>
+                    {/* Quick User Guide Shortcut */}
+                    <Link
+                      href="/workspace?tab=guide"
+                      className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border bg-[#121826] border-white/[0.08] text-slate-300 hover:text-white hover:bg-slate-800 hover:border-sky-400/30 text-xs font-semibold transition shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                      title="Open Botdesk User Guide"
+                    >
+                      <span>📖</span>
+                      <span className="hidden sm:inline">Guide</span>
+                    </Link>
+
                     {/* Notification Bell with Popover */}
                     <div ref={notifContainerRef} className="relative">
                       <button

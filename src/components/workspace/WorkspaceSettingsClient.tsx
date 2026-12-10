@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import WorkspaceUserGuide from "./WorkspaceUserGuide";
 import type {
   WorkspaceSettingsDTO,
   WorkspaceDiagnosticsDTO,
@@ -37,9 +38,10 @@ interface WorkspaceSettingsClientProps {
   initialDiagnostics: WorkspaceDiagnosticsDTO;
   initialBots: WorkspaceBotSummary[];
   initialTelegramLink: WorkspaceTelegramLinkState;
+  initialTab?: SettingsTab;
 }
 
-type SettingsTab = "general" | "account" | "bots" | "health";
+export type SettingsTab = "general" | "account" | "bots" | "health" | "guide";
 
 const TIMEZONE_OPTIONS = [
   { value: "Asia/Yangon", label: "Asia/Yangon (MMT, UTC+6:30)" },
@@ -58,8 +60,13 @@ export default function WorkspaceSettingsClient({
   initialDiagnostics,
   initialBots,
   initialTelegramLink,
+  initialTab = "general",
 }: WorkspaceSettingsClientProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   // General & Defaults state
   const [workspaceName, setWorkspaceName] = useState(initialSettings.workspaceName);
@@ -303,6 +310,7 @@ export default function WorkspaceSettingsClient({
             { id: "account", label: "Account & Security" },
             { id: "bots", label: `Bots & Controls (${bots.length})` },
             { id: "health", label: "System Health & Audit" },
+            { id: "guide", label: "📖 User Guide" },
           ] as Array<{ id: SettingsTab; label: string }>
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -881,6 +889,9 @@ export default function WorkspaceSettingsClient({
           </div>
         </div>
       )}
+
+      {/* TAB 5: User Guide */}
+      {activeTab === "guide" && <WorkspaceUserGuide />}
     </div>
   );
 }

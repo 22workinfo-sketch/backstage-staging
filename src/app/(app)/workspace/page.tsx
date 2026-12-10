@@ -6,11 +6,23 @@ import {
   getWorkspaceSettings,
   getWorkspaceDiagnostics,
 } from "@/lib/workspace-service";
-import WorkspaceSettingsClient from "@/components/workspace/WorkspaceSettingsClient";
+import WorkspaceSettingsClient, {
+  type SettingsTab,
+} from "@/components/workspace/WorkspaceSettingsClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function WorkspacePage() {
+const VALID_TABS: SettingsTab[] = ["general", "account", "bots", "health", "guide"];
+
+export default async function WorkspacePage({
+  searchParams,
+}: {
+  searchParams?: { tab?: string } | Promise<{ tab?: string }>;
+}) {
+  const resolvedParams = searchParams ? await Promise.resolve(searchParams) : undefined;
+  const requestedTab = resolvedParams?.tab as SettingsTab | undefined;
+  const initialTab: SettingsTab =
+    requestedTab && VALID_TABS.includes(requestedTab) ? requestedTab : "general";
   const session = await getAdminSession();
   if (!session) {
     redirect("/login");
@@ -73,6 +85,7 @@ export default async function WorkspacePage() {
       }
       initialSettings={settings}
       initialDiagnostics={diagnostics}
+      initialTab={initialTab}
       initialBots={bots.map((b) => ({
         id: b.id,
         name: b.name,
