@@ -534,6 +534,7 @@ model SupportMessage {
   clientKey          String?             // browser-generated idempotency key for an agent reply
   parts              String[]            @default([])
   sentParts          Int                 @default(0)
+  sentMessageIds     Int[]               @default([])
   lastSentMessageId  Int?
   availableAt        DateTime            @default(now())
   claimId            String?

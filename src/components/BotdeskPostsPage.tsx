@@ -1630,10 +1630,19 @@ export function BotdeskPostsPage({
 
   // Delete post handler
   const handleDeletePost = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this draft?")) return;
+    const targetPost = posts.find((p) => p.id === id);
+    const isSent =
+      targetPost?.status === "PUBLISHED" || targetPost?.status === "PARTIAL";
+    const confirmText = isSent
+      ? "Delete this sent post from the live Telegram channel AND remove it from Post History?"
+      : "Are you sure you want to delete this post?";
+    if (!confirm(confirmText)) return;
 
     try {
-      const { ok, error } = await safeFetchJson(`/api/posts/${id}`, { method: "DELETE" });
+      const { ok, data, error } = await safeFetchJson<{
+        deletedFromTelegramCount?: number;
+        telegramDeleteWarning?: string | null;
+      }>(`/api/posts/${id}`, { method: "DELETE" });
       if (!ok) {
         throw new Error(error || "Failed to delete post");
       }
@@ -1642,10 +1651,19 @@ export function BotdeskPostsPage({
       if (editingPostId === id) {
         handleResetComposer();
       }
-      setStatusMessage({
-        type: "success",
-        text: "Post deleted successfully.",
-      });
+      if (data?.telegramDeleteWarning) {
+        setStatusMessage({
+          type: "warning",
+          text: `Post removed from history, with Telegram note: ${data.telegramDeleteWarning}`,
+        });
+      } else {
+        setStatusMessage({
+          type: "success",
+          text: isSent
+            ? "Sent post deleted from Telegram channel and removed from history."
+            : "Post deleted successfully.",
+        });
+      }
     } catch (err: any) {
       setStatusMessage({
         type: "error",
@@ -3648,8 +3666,15 @@ export function BotdeskPostsPage({
                             type="button"
                             onClick={() => handleDeletePost(post.id)}
                             className="text-[11px] py-1 px-2.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-800/60 transition cursor-pointer font-medium"
+                            title={
+                              post.status === "PUBLISHED" || post.status === "PARTIAL"
+                                ? "Delete sent post from Telegram channel and history"
+                                : "Delete post"
+                            }
                           >
-                            Delete
+                            {post.status === "PUBLISHED" || post.status === "PARTIAL"
+                              ? "🗑️ Delete Sent"
+                              : "Delete"}
                           </button>
                         )}
                       </td>

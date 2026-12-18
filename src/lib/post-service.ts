@@ -1268,22 +1268,15 @@ export async function deletePost(
   }
 
   // If the post was published, attempt to delete all parts cleanly from Telegram
+  let deletedFromTelegramCount = 0;
+  let telegramDeleteWarning: string | null = null;
   if (post.status === "PUBLISHED" || post.status === "PARTIAL") {
     try {
-      const bot = await prisma.bot.findUnique({
-        where: { id: botId },
-      });
-      let resolvedToken: string | null = null;
-      if (bot?.encryptedToken) {
-        resolvedToken = decryptBotToken(bot.encryptedToken);
-      }
-      if (!resolvedToken && bot?.tokenEnvVar && process.env[bot.tokenEnvVar]) {
-        resolvedToken = process.env[bot.tokenEnvVar] || null;
-      }
-
+      const { token: resolvedToken } = await resolveBotToken(botId);
       if (resolvedToken && post.channel?.telegramChatId) {
         const api = createTelegramApi(resolvedToken);
-        const chatId = post.channel.telegramChatId;
+        const rawChatId = post.channel.telegramChatId.trim();
+        const chatId = /^100\d{9,17}$/.test(rawChatId) ? `-${rawChatId}` : rawChatId;
 
         const messageIdsToDelete = new Set<number>();
         if (post.telegramMessageId) messageIdsToDelete.add(post.telegramMessageId);
@@ -1297,12 +1290,18 @@ export async function deletePost(
         for (const msgId of messageIdsToDelete) {
           try {
             await api.deleteMessage(chatId, msgId);
-          } catch (delErr) {
+            deletedFromTelegramCount += 1;
+          } catch (delErr: any) {
+            const desc = String(delErr?.description || delErr?.message || "");
+            if (!/message to delete not found|MESSAGE_ID_INVALID/i.test(desc)) {
+              telegramDeleteWarning = desc || "Telegram could not delete one or more channel messages (messages older than 48h may require manual deletion in Telegram).";
+            }
             console.warn(`[DeletePost] Failed to delete message ${msgId} from Telegram:`, delErr);
           }
         }
       }
-    } catch (cleanupErr) {
+    } catch (cleanupErr: any) {
+      telegramDeleteWarning = cleanupErr?.message || "Could not reach Telegram to remove the live channel message.";
       console.warn("[DeletePost] Error while cleaning up Telegram messages:", cleanupErr);
     }
   }
@@ -1359,7 +1358,11 @@ export async function deletePost(
     where: { id: postId },
   });
 
-  return { success: true };
+  return {
+    success: true,
+    deletedFromTelegramCount,
+    telegramDeleteWarning,
+  };
 }
 
 /**

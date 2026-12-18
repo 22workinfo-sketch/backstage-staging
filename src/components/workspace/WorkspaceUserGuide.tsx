@@ -134,6 +134,14 @@ const GUIDE_SECTIONS: ModuleGuideSection[] = [
         purposeEn: "(SUPER_ADMIN only) Disable human support mode for the selected bot.",
         effectEn: "Stops routing private messages to the inbox for that bot.",
       },
+      {
+        button: "🗑️ Delete (on sent message)",
+        badgeColor: "rose",
+        purposeMm: "ပို့ပြီးသား Reply စာ သို့မဟုတ် ပုံ/ဖိုင်ကို Customer ၏ Telegram Chat ထဲမှ ပြန်ဖျက်ရန်။",
+        effectMm: "Telegram Bot API (deleteMessage) ဖြင့် Customer ဖုန်းထဲမှ စာကိုရော Support Inbox history ထဲမှပါ တစ်ပြိုင်တည်း ဖျက်ပေးသည် (၄၈ နာရီအတွင်း ပို့ထားသောစာများ)။",
+        purposeEn: "Unsend and delete an already-sent reply from the customer's Telegram chat.",
+        effectEn: "Calls Telegram deleteMessage for all parts of that reply and removes it from chat history.",
+      },
     ],
   },
   {

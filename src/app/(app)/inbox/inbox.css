@@ -162,6 +162,13 @@
   background: #1f364d;
   color: var(--cyan);
 }
+.inbox-msg-delete-btn {
+  color: #fda4af;
+}
+.inbox-msg-delete-btn:hover {
+  background: #3b1c26;
+  color: #fecdd3;
+}
 .inbox-reactions-pills {
   display: flex;
   flex-wrap: wrap;

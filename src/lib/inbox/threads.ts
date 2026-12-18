@@ -7,6 +7,7 @@ import { InboxError, requireInboxBot } from "./access";
 import { MAX_REPLY_LENGTH, splitReply } from "./text";
 import { resolveBotToken } from "../bot-service";
 import { createTelegramApi } from "../telegram-client";
+import { getStorageProvider } from "../storage";
 
 export const PAGE_SIZE = 40;
 const owner = { select: { id: true, email: true } };
@@ -308,6 +309,108 @@ export async function syncThreadProfile(user: AdminSession, botId: string, threa
     data: { username },
   });
   return { username };
+}
+
+export async function deleteInboxMessage(
+  user: AdminSession,
+  botId: string,
+  threadId: string,
+  messageId: unknown
+) {
+  await requireInboxBot(user, botId);
+  if (typeof messageId !== "string" || !/^\d{1,18}$/.test(messageId)) {
+    throw new InboxError(400, "Invalid message ID.");
+  }
+
+  const supervisor = user.role === "ADMIN" || user.role === "SUPER_ADMIN";
+  const targetId = BigInt(messageId);
+
+  const msg = await prisma.$transaction(async tx => {
+    const thread = await lockThread(tx, botId, threadId);
+    if (thread.ownerId && thread.ownerId !== user.id && !supervisor) {
+      throw new InboxError(409, "Take over this conversation before deleting its messages.");
+    }
+    const found = await tx.supportMessage.findFirst({
+      where: { id: targetId, conversationId: threadId },
+      include: { conversation: { select: { chatId: true, bot: true } } },
+    });
+    if (!found) throw new InboxError(404, "Message not found.");
+    if (found.status === "RECEIVED") {
+      throw new InboxError(400, "Only staff replies can be deleted.");
+    }
+    if (found.status === "SENDING") {
+      throw new InboxError(409, "Wait until the message finishes sending before deleting.");
+    }
+    return found;
+  });
+
+  // 1. Collect all Telegram message IDs delivered for this reply (single or multi-part)
+  const tgMessageIds = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(msg.sentMessageIds) ? msg.sentMessageIds : []),
+        ...(msg.lastSentMessageId ? [msg.lastSentMessageId] : []),
+      ].filter((id): id is number => typeof id === "number" && id > 0)
+    )
+  );
+
+  let deletedFromTelegram = true;
+  if (tgMessageIds.length > 0) {
+    const bot = msg.conversation.bot;
+    const isMessenger =
+      bot.username.startsWith("facebook:") ||
+      bot.tokenEnvVar === "MESSENGER_PAGE_ACCESS_TOKEN";
+    if (!isMessenger) {
+      const token = resolveBotToken(bot);
+      if (!token) throw new InboxError(503, "Bot credentials are unavailable.");
+      const api = createTelegramApi(token, { timeoutSeconds: 15 });
+      for (const tgId of tgMessageIds) {
+        try {
+          await api.deleteMessage(msg.conversation.chatId, tgId);
+        } catch (err: any) {
+          const desc = String(err?.description || err?.message || "");
+          // If already deleted on Telegram side, proceed cleanly
+          if (/message to delete not found|MESSAGE_ID_INVALID/i.test(desc)) {
+            continue;
+          }
+          // Telegram restricts bots from deleting messages older than 48 hours in private chats
+          if (/message can't be deleted/i.test(desc)) {
+            throw new InboxError(
+              400,
+              "Telegram does not allow deleting messages sent more than 48 hours ago."
+            );
+          }
+          deletedFromTelegram = false;
+          throw new InboxError(
+            502,
+            `Could not delete message on Telegram: ${desc || "Telegram API error"}`
+          );
+        }
+      }
+    }
+  }
+
+  // 2. Remove stored attachment if no other message references it
+  if (msg.attachmentId && (msg.attachmentId.startsWith("inbox/") || msg.attachmentId.includes("/"))) {
+    const otherRef = await prisma.supportMessage.findFirst({
+      where: { id: { not: targetId }, attachmentId: msg.attachmentId },
+      select: { id: true },
+    });
+    if (!otherRef) {
+      try {
+        await getStorageProvider().deleteObject(msg.attachmentId);
+      } catch {
+        // Ignore storage cleanup error
+      }
+    }
+  }
+
+  // 3. Delete the SupportMessage row from database
+  await prisma.supportMessage.deleteMany({
+    where: { id: targetId, conversationId: threadId },
+  });
+
+  return { deleted: true, deletedFromTelegram, telegramDeletedCount: tgMessageIds.length };
 }
 
 export async function changeThread(user: AdminSession, botId: string, threadId: string, action: unknown, messageId?: unknown, newName?: unknown, emoji?: unknown) {

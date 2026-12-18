@@ -271,8 +271,10 @@ export async function deliverInboxReplies(
     }
     const totalParts = Math.max(1, message.parts.length);
     const sentParts = message.parts.length > 0 ? message.sentParts + 1 : 1;
+    const prevIds = Array.isArray(message.sentMessageIds) ? message.sentMessageIds : [];
+    const nextIds = sent.message_id > 0 ? Array.from(new Set([...prevIds, sent.message_id])) : prevIds;
     await prisma.supportMessage.updateMany({ where: claim,
-      data: { sentParts, lastSentMessageId: sent.message_id, claimId: null, lastError: null,
+      data: { sentParts, sentMessageIds: nextIds, lastSentMessageId: sent.message_id, claimId: null, lastError: null,
         status: sentParts >= totalParts ? "SENT" : "QUEUED", availableAt: new Date(Date.now() + 3000) },
     });
     processed += 1;

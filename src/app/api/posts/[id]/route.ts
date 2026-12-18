@@ -249,9 +249,13 @@ export async function DELETE(
       );
     }
 
-    await deletePost(id, post.botId, session.id);
+    const result = await deletePost(id, post.botId, session.id);
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({
+      success: true,
+      deletedFromTelegramCount: result.deletedFromTelegramCount,
+      telegramDeleteWarning: result.telegramDeleteWarning,
+    });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to delete post";

@@ -204,6 +204,15 @@ export function Conversation({ url, userId, supervisor, onBack, onChange }: {
     if (busy || locked.current) return;
     await mutate("PATCH", { action: "react", messageId, emoji });
   }
+  async function handleDeleteMessage(msg: Message) {
+    if (busy || locked.current) return;
+    const isSent = msg.status === "SENT" || msg.sentParts > 0;
+    const confirmPrompt = isSent
+      ? "Delete this sent message from Telegram and remove it from chat history?"
+      : "Delete this unsent reply from the conversation?";
+    if (!window.confirm(confirmPrompt)) return;
+    await mutate("PATCH", { action: "deleteMessage", messageId: msg.id });
+  }
   function handleInsertEmoji(emoji: string) {
     const textarea = textareaRef.current || document.querySelector<HTMLTextAreaElement>(".inbox-composer textarea");
     if (!textarea) {
@@ -444,6 +453,17 @@ export function Conversation({ url, userId, supervisor, onBack, onChange }: {
                 onClick={() => handleCopy(m.body, m.id)}
               >
                 {copiedId === m.id ? "✓ Copied" : "📋 Copy"}
+              </button>
+            )}
+            {m.status !== "RECEIVED" && m.status !== "SENDING" && (!peerOwned || supervisor) && (
+              <button
+                type="button"
+                className="inbox-msg-action-btn inbox-msg-delete-btn"
+                title={m.status === "SENT" ? "Delete sent message from Telegram & chat" : "Delete reply"}
+                disabled={busy}
+                onClick={() => void handleDeleteMessage(m)}
+              >
+                🗑️ Delete
               </button>
             )}
           </div>
